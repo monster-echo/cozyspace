@@ -1,0 +1,28 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "治愈空间：日系治愈场景里的番茄专注与环境音混音"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "治愈空间主入口"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "治愈空间"
+    },
+    {
+      "name": "widget_display_name",
+      "value": "今日专注"
+    },
+    {
+      "name": "widget_2x2_name",
+      "value": "今日专注"
+    },
+    {
+      "name": "widget_2x2_desc",
+      "value": "今日专注时长与上次场景，点一下直接开始"
+    }
+  ]
+}

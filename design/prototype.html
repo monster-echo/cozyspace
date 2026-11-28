@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>治愈空间 Cozy Space · 可交互原型 v1.0</title>
+<style>
+:root{
+  --bg:#F6F1EA;--card:#FFFDF9;--ink:#3A3340;--sub:#6E6679;--line:#ECE4DA;
+  --accent:#8B7FD6;--accent-strong:#6F62C4;--accent-text:#5E52B0;--soft:#EFEBF9;
+  --gold:#9A6A12;--glass:rgba(18,20,30,.76);--glass-b:rgba(255,255,255,.16);
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{font-family:"HarmonyOS Sans SC","PingFang SC",-apple-system,sans-serif;background:#1e1c24;color:var(--ink);display:flex;gap:36px;justify-content:center;align-items:flex-start;padding:28px 16px;min-height:100vh;flex-wrap:wrap}
+.num{font-variant-numeric:tabular-nums;font-weight:800;letter-spacing:-.02em}
+.panel{width:270px;color:#dfd8ec;font-size:13px;line-height:1.7}
+.panel h1{font-size:20px;color:#fff;margin-bottom:4px}
+.panel h3{color:#fff;margin:16px 0 6px;font-size:14px}
+.panel button{display:block;width:100%;text-align:left;background:#2c2836;color:#ece6f8;border:1px solid #3f394d;border-radius:10px;padding:9px 12px;margin:4px 0;cursor:pointer;font-size:13px}
+.panel button:hover{background:#3a3548}
+.panel .tag{display:inline-block;background:var(--gold);color:#fff;border-radius:6px;padding:0 6px;font-size:12px;margin-left:4px}
+/* phone */
+.phone{width:390px;height:844px;background:#131624;border-radius:48px;border:10px solid #0e0e12;position:relative;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.55);flex-shrink:0}
+.status{height:44px;position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;align-items:center;padding:0 26px;font-size:14px;font-weight:600;z-index:30;color:#F2EFF8}
+.screen{position:absolute;inset:0;display:none;flex-direction:column;overflow:hidden}
+.screen.on{display:flex}
+/* Scene backgrounds (layered SVG + gradients, low-power cozy style) */
+.scene-bg{position:absolute;inset:0;transition:background .6s}
+.sc-study{background:radial-gradient(circle at 72% 38%,rgba(255,196,120,.32) 0,transparent 42%),linear-gradient(180deg,#1B223C 0%,#283052 46%,#3A3046 72%,#231C2C 100%)}
+.sc-cafe{background:radial-gradient(circle at 30% 35%,rgba(255,214,150,.38) 0,transparent 48%),linear-gradient(180deg,#4A372B 0%,#6B4D3A 48%,#4A352A 78%,#2B1E18 100%)}
+.sc-sea{background:radial-gradient(circle at 50% 36%,rgba(255,190,140,.42) 0,transparent 45%),linear-gradient(180deg,#2D4568 0%,#566F96 42%,#B9848C 66%,#24334A 100%)}
+.sc-snow{background:radial-gradient(circle at 60% 44%,rgba(255,175,105,.35) 0,transparent 42%),linear-gradient(180deg,#172033 0%,#263550 50%,#33272A 78%,#1C161A 100%)}
+.scene-art{position:absolute;inset:0;pointer-events:none}
+.rain{position:absolute;inset:0;pointer-events:none;background-image:repeating-linear-gradient(102deg,rgba(220,232,255,.16) 0 1px,transparent 1px 22px);background-size:100% 240px;animation:rain 1.4s linear infinite;opacity:.6}
+@keyframes rain{from{background-position:0 0}to{background-position:-30px 240px}}
+@media (prefers-reduced-motion:reduce){.rain{animation:none}}
+/* Floating overlays on scene */
+.sc-top{position:relative;z-index:10;padding:52px 16px 0;display:flex;justify-content:space-between;align-items:center}
+.pill-dark{background:var(--glass);border:1px solid var(--glass-b);color:#F4F1FA;backdrop-filter:blur(12px);border-radius:99px;padding:8px 14px;font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:6px;cursor:pointer;min-height:44px}
+.icon-glass{width:44px;height:44px;border-radius:50%;background:var(--glass);border:1px solid var(--glass-b);color:#F4F1FA;font-size:18px;cursor:pointer;backdrop-filter:blur(12px)}
+.timer-card{position:relative;z-index:10;margin:28px auto 0;width:270px;background:var(--glass);border:1px solid var(--glass-b);backdrop-filter:blur(14px);border-radius:28px;padding:22px 20px;text-align:center;color:#F5F2FB}
+.timer-tag{display:inline-block;background:rgba(139,127,214,.28);color:#E5E0FA;font-size:13px;padding:4px 12px;border-radius:99px;margin-bottom:8px;cursor:pointer}
+.timer-num{font-size:64px;line-height:1.05;color:#F8F6FC}
+.timer-sub{font-size:13px;color:#C9C3D8;margin:6px 0 16px}
+.timer-btn{width:100%;height:46px;border:none;border-radius:16px;background:var(--accent-strong);color:#fff;font-size:16px;font-weight:700;cursor:pointer}
+.timer-btn.pause{background:rgba(255,255,255,.16);color:#F5F2FB;border:1px solid rgba(255,255,255,.25)}
+/* Ambient badge & cat pet */
+.pet-badge{position:absolute;left:20px;bottom:118px;z-index:10;background:var(--glass);border:1px solid var(--glass-b);color:#EDE9F7;border-radius:16px;padding:8px 12px;font-size:12px;backdrop-filter:blur(10px);cursor:pointer}
+/* Bottom dock */
+.dock{position:absolute;left:16px;right:16px;bottom:28px;z-index:15;background:var(--glass);border:1px solid var(--glass-b);backdrop-filter:blur(16px);border-radius:24px;padding:8px 6px;display:flex;justify-content:space-around}
+.dock button{flex:1;background:none;border:none;color:#E6E1F2;font-size:12px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;min-height:48px;justify-content:center;border-radius:16px}
+.dock button span{font-size:20px}
+.dock button.on{background:rgba(139,127,214,.32);color:#fff}
+/* Secondary pages (light cozy paper) */
+.page-light{background:var(--bg);color:var(--ink);padding-top:44px}
+.nav{display:flex;align-items:center;padding:4px 10px 8px}
+.nav h3{flex:1;text-align:center;font-size:18px;margin-right:44px}
+.icon-btn{width:44px;height:44px;border:none;background:none;font-size:20px;color:var(--ink);cursor:pointer;border-radius:50%}
+.scroll{flex:1;overflow-y:auto;padding:0 16px 40px}
+.scroll::-webkit-scrollbar{display:none}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;margin-bottom:12px}
+.sec{font-size:13px;color:var(--sub);font-weight:600;margin:10px 4px 8px}
+/* Sheets */
+.mask{position:absolute;inset:0;background:rgba(0,0,0,.55);z-index:40;display:none}
+.mask.on{display:block}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--bg);color:var(--ink);border-radius:26px 26px 0 0;z-index:50;transform:translateY(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);max-height:78%;display:flex;flex-direction:column}
+.sheet.on{transform:none}
+.grab{width:40px;height:5px;border-radius:3px;background:#D6CCE0;margin:8px auto 4px}
+.sheet h4{text-align:center;font-size:17px;padding:6px 0 12px}
+.sheet .body{overflow-y:auto;padding:0 16px 32px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.chip{padding:9px 14px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:14px;color:var(--ink);cursor:pointer;min-height:40px}
+.chip.on{background:var(--accent-strong);color:#fff;border-color:var(--accent-strong)}
+.btn{display:block;width:100%;height:48px;border:none;border-radius:16px;background:var(--accent-strong);color:#fff;font-size:16px;font-weight:700;cursor:pointer}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);margin-top:8px;font-weight:600}
+.btn.gold{background:linear-gradient(135deg,#B07E1E,#9A6A12)}
+.pro{background:var(--gold);color:#fff;font-size:12px;font-weight:700;padding:1px 6px;border-radius:6px}
+/* Mixer rows */
+.mix-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.mix-row:last-child{border-bottom:none}
+.mix-row b{width:76px;font-size:14px}
+.mix-row input[type=range]{flex:1;accent-color:var(--accent-strong);height:28px}
+.mix-row span{width:34px;text-align:right;font-size:13px;color:var(--sub)}
+/* Scene grid */
+.sc-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.sc-tile{position:relative;height:108px;border-radius:18px;overflow:hidden;padding:12px;color:#F5F2FB;display:flex;flex-direction:column;justify-content:flex-end;cursor:pointer;border:3px solid transparent;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+.sc-tile.sel{border-color:var(--accent-strong)}
+.sc-tile .pro{position:absolute;top:8px;right:8px;text-shadow:none}
+/* Todo */
+.todo-add{display:flex;gap:8px;margin-bottom:12px}
+.todo-add input{flex:1;height:44px;border-radius:14px;border:1px solid var(--line);background:var(--card);padding:0 14px;font-size:15px;color:var(--ink)}
+.todo-add button{padding:0 16px;border-radius:14px;border:none;background:var(--accent-strong);color:#fff;font-weight:700;cursor:pointer}
+.todo-item{display:flex;align-items:center;gap:10px;padding:12px 14px;background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:8px;cursor:pointer;min-height:48px}
+.todo-item.done span{text-decoration:line-through;color:var(--sub)}
+/* Stats */
+.stat-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.stat-box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px}
+.stat-box small{color:var(--sub);font-size:13px}
+.stat-box b{display:block;font-size:28px;color:var(--accent-text);margin-top:4px}
+.bars{display:flex;align-items:flex-end;gap:10px;height:110px;padding-top:10px}
+.bars div{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;color:var(--sub)}
+.bars i{display:block;width:100%;border-radius:8px;background:var(--accent)}
+.perk{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:13px;margin-bottom:10px}
+.perk span{font-size:24px}
+.perk small{display:block;color:var(--sub);font-size:13px}
+.row-s{display:flex;justify-content:space-between;align-items:center;min-height:50px;padding:0 14px;border-bottom:1px solid var(--line);font-size:15px;cursor:pointer}
+.row-s:last-child{border-bottom:none}
+.toast{position:absolute;left:50%;bottom:112px;transform:translateX(-50%);background:#252030ee;color:#fff;padding:10px 16px;border-radius:12px;font-size:13px;opacity:0;transition:.25s;z-index:90;pointer-events:none;white-space:nowrap}
+.toast.on{opacity:1}
+</style>
+</head>
+<body>
+
+<div class="panel">
+  <h1>治愈空间 · 原型 v1.0</h1>
+  <div>打开即进入全屏日系治愈场景，所有浮层带深色磨砂底保证护眼可读。</div>
+  <h3>页面与面板</h3>
+  <button onclick="go('scene')">P1 主沉浸场景页</button>
+  <button onclick="go('scene');sheet('timer')">P2 番茄计时面板</button>
+  <button onclick="go('scene');sheet('mixer')">P3 声音混音台（core-audio）</button>
+  <button onclick="go('scene');sheet('scenes')">P4 场景与氛围抽屉</button>
+  <button onclick="go('scene');sheet('todo')">P5 今日轻待办</button>
+  <button onclick="go('stats')">P6 专注统计与陪伴图鉴</button>
+  <button onclick="go('me')">P7 设置与备份</button>
+  <button onclick="go('pro')">P8 Pro 购买页（¥28）</button>
+  <h3>状态</h3>
+  <button onclick="togglePro()">切换：免费版 / Pro <span class="tag" id="pro-tag">免费</span></button>
+  <button onclick="toggleRain()">切换：晴天 / 雨夜动效</button>
+</div>
+
+<div class="phone" id="phone">
+  <div class="status" id="st"><span>21:30</span><span>5G ▮▮▮ 100%</span></div>
+
+  <!-- P1 SCENE -->
+  <section class="screen on" id="s-scene">
+    <div class="scene-bg sc-study" id="sc-bg"></div>
+    <!-- Minimal layered Japanese window illustration SVG -->
+    <svg class="scene-art" viewBox="0 0 390 844" preserveAspectRatio="xMidYMid slice">
+      <rect x="44" y="130" width="302" height="310" rx="18" fill="#13192D" stroke="#4D4258" stroke-width="6"/>
+      <circle cx="275" cy="205" r="24" fill="#FCE7B2" opacity=".88"/>
+      <circle cx="110" cy="185" r="2" fill="#fff" opacity=".7"/><circle cx="165" cy="165" r="1.5" fill="#fff" opacity=".6"/><circle cx="220" cy="220" r="2" fill="#fff" opacity=".5"/>
+      <path d="M44 385 Q120 330 195 360 T346 350 V440 H44Z" fill="#1E2744"/>
+      <line x1="195" y1="130" x2="195" y2="440" stroke="#4D4258" stroke-width="5"/>
+      <line x1="44" y1="285" x2="346" y2="285" stroke="#4D4258" stroke-width="5"/>
+      <!-- Desk & warm lamp glow -->
+      <rect x="0" y="545" width="390" height="300" fill="#2A2029"/>
+      <rect x="0" y="545" width="390" height="12" fill="#46353D"/>
+      <ellipse cx="295" cy="545" rx="75" ry="20" fill="#FFB96B" opacity=".25"/>
+      <rect x="285" y="475" width="8" height="70" fill="#5B4854"/>
+      <path d="M262 478 L316 478 L302 444 L276 444Z" fill="#FFD38A"/>
+      <!-- Warm tea cup -->
+      <rect x="82" y="514" width="32" height="30" rx="6" fill="#E8DFD5"/>
+      <path d="M90 506 Q94 496 90 488 M102 506 Q106 496 102 488" stroke="#fff" stroke-width="2" fill="none" opacity=".45"/>
+    </svg>
+    <div class="rain" id="rain"></div>
+
+    <div class="sc-top">
+      <button class="pill-dark" onclick="sheet('scenes')" id="sc-label">🌧 雨夜书房 · 夜</button>
+      <div style="display:flex;gap:8px">
+        <button class="icon-glass" onclick="go('stats')" aria-label="统计">📊</button>
+        <button class="icon-glass" onclick="go('me')" aria-label="设置">⚙</button>
+      </div>
+    </div>
+
+    <div class="timer-card">
+      <div class="timer-tag" id="t-tag" onclick="sheet('timer')">📚 学习 · 番茄钟 25分</div>
+      <div class="timer-num num" id="t-clock">25:00</div>
+      <div class="timer-sub" id="t-sub">雨打窗户 + Lofi 轻音乐 · 已就绪</div>
+      <button class="timer-btn" id="t-btn" onclick="toggleTimer()">开始专注</button>
+    </div>
+
+    <div class="pet-badge" onclick="toast('小橘猫正在窗边打盹 · 专注可获得星光 ✦')">🐱 小橘正在陪伴 · 今日 50 分钟</div>
+
+    <div class="dock">
+      <button onclick="sheet('timer')"><span>⏱</span>计时</button>
+      <button onclick="sheet('mixer')"><span>🎧</span>混音</button>
+      <button onclick="sheet('scenes')"><span>🖼</span>场景</button>
+      <button onclick="sheet('todo')"><span>☑</span>待办</button>
+      <button onclick="go('stats')"><span>✦</span>图鉴</button>
+    </div>
+  </section>
+
+  <!-- P6 STATS -->
+  <section class="screen page-light" id="s-stats">
+    <div class="nav"><button class="icon-btn" onclick="go('scene')">‹</button><h3>专注统计与图鉴</h3></div>
+    <div class="scroll">
+      <div class="stat-row">
+        <div class="stat-box"><small>今日专注</small><b class="num">50 分</b></div>
+        <div class="stat-box"><small>累计星光（免费兑换）</small><b class="num">✦ 320</b></div>
+      </div>
+      <div class="card">
+        <div style="font-weight:700;margin-bottom:4px">本周专注趋势（分钟）</div>
+        <div class="bars">
+          <div><i style="height:36px"></i>一</div>
+          <div><i style="height:64px"></i>二</div>
+          <div><i style="height:48px"></i>三</div>
+          <div><i style="height:82px"></i>四</div>
+          <div><i style="height:54px"></i>五</div>
+          <div><i style="height:72px;background:var(--accent-strong)"></i>六</div>
+          <div><i style="height:20px;background:var(--line)"></i>日</div>
+        </div>
+      </div>
+      <div class="sec">陪伴摆件图鉴（专注时长免费解锁，零氪）</div>
+      <div class="card" style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center;font-size:13px">
+        <div style="padding:10px;background:var(--soft);border-radius:14px">🍵<br><b>热焙茶</b><br><small style="color:var(--accent-text)">已摆放</small></div>
+        <div style="padding:10px;background:var(--soft);border-radius:14px">🐱<br><b>打盹小橘</b><br><small style="color:var(--accent-text)">已摆放</small></div>
+        <div style="padding:10px;background:#F2ECE4;border-radius:14px">🪴<br><b>龟背竹</b><br><small style="color:var(--sub)">✦ 400 解锁</small></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- P7 ME -->
+  <section class="screen page-light" id="s-me">
+    <div class="nav"><button class="icon-btn" onclick="go('scene')">‹</button><h3>设置</h3></div>
+    <div class="scroll">
+      <div class="card" style="background:linear-gradient(135deg,#2C2640,#463C66);color:#F3EFFA;border:none;cursor:pointer" onclick="go('pro')">
+        <b style="font-size:18px" id="me-pro-t">解锁治愈空间 Pro ✦</b>
+        <div style="font-size:13px;opacity:.88;margin:4px 0 12px">全部 8+ 套日系动态场景 · 全套 Lofi 与环境音</div>
+        <span style="display:inline-block;background:#B07E1E;color:#fff;padding:6px 14px;border-radius:10px;font-size:13px;font-weight:700">¥28 一次买断</span>
+      </div>
+      <div class="sec">偏好</div>
+      <div class="card" style="padding:0">
+        <div class="row-s"><span>专注时屏幕常亮</span><span style="color:var(--accent-text);font-weight:700">开启</span></div>
+        <div class="row-s"><span>鸿蒙实况窗显示倒计时</span><span style="color:var(--accent-text);font-weight:700">开启</span></div>
+        <div class="row-s"><span>减弱动态效果（省电模式）</span><span style="color:var(--sub)">跟随系统</span></div>
+      </div>
+      <div class="sec">数据自主</div>
+      <div class="card" style="padding:0">
+        <div class="row-s" onclick="toast('已导出 治愈空间_备份_20261128.json')"><span>备份导出</span><span>›</span></div>
+        <div class="row-s" onclick="toast('从本地备份恢复专注记录与预设')"><span>从备份恢复</span><span>›</span></div>
+      </div>
+      <div style="text-align:center;font-size:12px;color:var(--sub);margin-top:12px">纯单机运行 · 飞行模式可用 · 无广告无账号</div>
+    </div>
+  </section>
+
+  <!-- P8 PRO -->
+  <section class="screen page-light" id="s-pro">
+    <div class="nav"><button class="icon-btn" onclick="go('scene')">✕</button><h3>解锁治愈空间 Pro</h3></div>
+    <div class="scroll">
+      <div class="card" style="background:linear-gradient(135deg,#5E52B0,#8B7FD6);color:#fff;border:none;text-align:center;padding:22px 16px">
+        <div style="font-size:34px">✦</div>
+        <b style="font-size:22px">一次买断 · 永久陪伴</b>
+        <div style="font-size:13px;opacity:.92;margin-top:4px">无订阅 · 无抽卡氪金 · 三端通用</div>
+      </div>
+      <div class="perk"><span>🖼</span><div><b>全部 8+ 套原创日系动态场景</b><small>含白天/黄昏/夜晚与晴雨氛围切换</small></div></div>
+      <div class="perk"><span>🎧</span><div><b>完整 Lofi 歌单 + 20+ 环境白噪音</b><small>支持 4 轨自由混音与无限预设保存</small></div></div>
+      <div class="perk"><span>🐾</span><div><b>全部陪伴摆件与未来新增场景</b><small>买一次，后续更新的场景免费获得</small></div></div>
+      <button class="btn gold" onclick="buyPro()">¥28 立即解锁</button>
+      <button class="btn ghost" onclick="toast('已恢复购买')">恢复购买</button>
+    </div>
+  </section>
+
+  <div class="mask" id="mask" onclick="closeSheets()"></div>
+
+  <!-- P2 TIMER SHEET -->
+  <div class="sheet" id="sh-timer"><div class="grab"></div><h4>专注计时</h4>
+    <div class="body">
+      <div class="sec">时长（分钟）</div>
+      <div class="chips" id="dur-chips">
+        <button class="chip" onclick="setDur(15,this)">15 分</button>
+        <button class="chip on" onclick="setDur(25,this)">25 分</button>
+        <button class="chip" onclick="setDur(45,this)">45 分</button>
+        <button class="chip" onclick="setDur(60,this)">60 分</button>
+      </div>
+      <div class="sec">本次专注标签</div>
+      <div class="chips">
+        <button class="chip on" onclick="setTag('📚 学习',this)">📚 学习</button>
+        <button class="chip" onclick="setTag('📖 阅读',this)">📖 阅读</button>
+        <button class="chip" onclick="setTag('💻 工作',this)">💻 工作</button>
+        <button class="chip" onclick="setTag('✍ 写作',this)">✍ 写作</button>
+      </div>
+      <button class="btn" onclick="closeSheets()">完成</button>
+    </div>
+  </div>
+
+  <!-- P3 MIXER SHEET -->
+  <div class="sheet" id="sh-mixer"><div class="grab"></div><h4>声音混音台</h4>
+    <div class="body">
+      <div class="chips">
+        <button class="chip on" onclick="toast('已切换预设：雨夜书房')">🌧 雨夜书房</button>
+        <button class="chip" onclick="toast('已切换预设：咖啡自习')">☕ 咖啡自习</button>
+        <button class="chip" onclick="toast('已保存当前混音为新预设')">＋ 保存预设</button>
+      </div>
+      <div class="card">
+        <div class="mix-row"><b>🎵 Lofi 乐</b><input type="range" value="55" oninput="this.nextElementSibling.textContent=this.value+'%'"><span>55%</span></div>
+        <div class="mix-row"><b>🌧 雨打窗</b><input type="range" value="70" oninput="this.nextElementSibling.textContent=this.value+'%'"><span>70%</span></div>
+        <div class="mix-row"><b>🔥 壁炉火</b><input type="range" value="30" oninput="this.nextElementSibling.textContent=this.value+'%'"><span>30%</span></div>
+        <div class="mix-row"><b>📖 翻书声</b><input type="range" value="0" oninput="this.nextElementSibling.textContent=this.value+'%'"><span>0%</span></div>
+      </div>
+      <button class="btn" onclick="closeSheets()">完成</button>
+    </div>
+  </div>
+
+  <!-- P4 SCENES SHEET -->
+  <div class="sheet" id="sh-scenes"><div class="grab"></div><h4>选择治愈场景</h4>
+    <div class="body">
+      <div class="sc-grid">
+        <div class="sc-tile sc-study sel" onclick="pickScene('sc-study','🌧 雨夜书房 · 夜',false,this)"><b>雨夜书房</b><small>免费</small></div>
+        <div class="sc-tile sc-cafe" onclick="pickScene('sc-cafe','☕ 午后咖啡馆 · 晴',false,this)"><b>午后咖啡馆</b><small>免费</small></div>
+        <div class="sc-tile sc-sea" onclick="pickScene('sc-sea','🌊 海边小屋 · 黄昏',true,this)"><span class="pro">PRO</span><b>海边小屋</b><small>日落海浪</small></div>
+        <div class="sc-tile sc-snow" onclick="pickScene('sc-snow','🏔 雪夜木屋 · 夜',true,this)"><span class="pro">PRO</span><b>雪夜木屋</b><small>壁炉暖火</small></div>
+      </div>
+      <button class="btn" onclick="closeSheets()">完成</button>
+    </div>
+  </div>
+
+  <!-- P5 TODO SHEET -->
+  <div class="sheet" id="sh-todo"><div class="grab"></div><h4>今日轻待办（专注最重要的 3 件事）</h4>
+    <div class="body">
+      <div class="todo-add"><input id="todo-in" placeholder="写下一件今天想完成的事…"><button onclick="addTodo()">添加</button></div>
+      <div id="todo-list"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+let isPro=false,running=false,sec=25*60,timerId=null,curTag='📚 学习',curMin=25;
+let todos=[{t:"整理高数错题 20 道",d:true},{t:"读完《设计心理学》第 3 章",d:false},{t:"给爸妈打个电话",d:false}];
+
+function go(s){
+  document.querySelectorAll('.screen').forEach(x=>x.classList.remove('on'));
+  $('s-'+s).classList.add('on');
+  $('st').style.color=(s==='scene')?'#F2EFF8':'#3A3340';
+  closeSheets();
+}
+function sheet(n){closeSheets();$('mask').classList.add('on');$('sh-'+n).classList.add('on');if(n==='todo')renderTodos()}
+function closeSheets(){$('mask').classList.remove('on');document.querySelectorAll('.sheet').forEach(x=>x.classList.remove('on'))}
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),1800)}
+
+function fmt(s){const m=String(Math.floor(s/60)).padStart(2,'0'),r=String(s%60).padStart(2,'0');return m+':'+r}
+function toggleTimer(){
+  running=!running;
+  const b=$('t-btn');
+  if(running){b.textContent='暂停专注';b.classList.add('pause');$('t-sub').textContent='专注中 · 实况窗已同步 · 轻点画面可沉浸';
+    timerId=setInterval(()=>{if(sec>0){sec--;$('t-clock').textContent=fmt(sec)}},1000);}
+  else{clearInterval(timerId);b.textContent='继续专注';b.classList.remove('pause');$('t-sub').textContent='已暂停 · 随时可以继续';}
+}
+function setDur(m,el){curMin=m;sec=m*60;running=false;clearInterval(timerId);$('t-btn').textContent='开始专注';$('t-btn').classList.remove('pause');$('t-clock').textContent=fmt(sec);
+  [...el.parentNode.children].forEach(x=>x.classList.remove('on'));el.classList.add('on');$('t-tag').textContent=`${curTag} · 番茄钟 ${curMin}分`;}
+function setTag(t,el){curTag=t;[...el.parentNode.children].forEach(x=>x.classList.remove('on'));el.classList.add('on');$('t-tag').textContent=`${curTag} · 番茄钟 ${curMin}分`;}
+function pickScene(cls,label,pro,el){
+  if(pro&&!isPro){toast('预览 Pro 场景 · 解锁 Pro 后可永久使用');}
+  $('sc-bg').className='scene-bg '+cls;$('sc-label').textContent=label;
+  document.querySelectorAll('.sc-tile').forEach(x=>x.classList.remove('sel'));el.classList.add('sel');
+}
+function toggleRain(){const r=$('rain');r.style.opacity=r.style.opacity==='0'?'.6':'0';toast(r.style.opacity==='0'?'已切换为晴朗氛围':'已开启细雨氛围')}
+function renderTodos(){
+  $('todo-list').innerHTML=todos.map((x,i)=>`<div class="todo-item ${x.d?'done':''}" onclick="todos[${i}].d=!todos[${i}].d;renderTodos()"><span>${x.d?'☑':'☐'}</span><span>${x.t}</span></div>`).join('');
+}
+function addTodo(){const v=$('todo-in').value.trim();if(!v)return;todos.unshift({t:v,d:false});$('todo-in').value='';renderTodos()}
+function togglePro(){isPro=!isPro;$('pro-tag').textContent=isPro?'Pro':'免费';$('me-pro-t').textContent=isPro?'已解锁 Pro ✦':'解锁治愈空间 Pro ✦';toast(isPro?'已切换为 Pro 状态':'已切换为免费状态')}
+function buyPro(){isPro=true;$('pro-tag').textContent='Pro';toast('购买成功 ✦ 全部场景已解锁');setTimeout(()=>go('scene'),700)}
+
+/* Hash routing for screenshots */
+(function(){const h=location.hash.slice(1);if(!h)return;
+  const M={timer:()=>sheet('timer'),mixer:()=>sheet('mixer'),scenes:()=>sheet('scenes'),todo:()=>sheet('todo')};
+  (M[h]||(()=>go(h)))();
+})();
+</script>
+</body>
+</html>

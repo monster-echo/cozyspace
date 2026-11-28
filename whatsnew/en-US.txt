@@ -1,0 +1,8 @@
+Cozy Space 1.0.0 — first release
+· 6 cozy scenes (rainy study, café, 4 Pro rooms) with day/night and rain moods
+· Pomodoro and open-ended focus timers, a light to-do list, soft chime
+· 6 free ambient sounds and 3 Lofi stations; Pro: 23 sounds, 15 stations, 4-track mixing
+· Earn starlight to unlock a sleeping cat, warm tea and more
+· Local focus stats and streaks
+· Lock-screen Live View, 2×2 card, background playback
+· All scenes and audio are generated on device; airplane mode works

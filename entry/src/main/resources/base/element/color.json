@@ -1,0 +1,25 @@
+{
+  "color": [
+    { "name": "start_window_background", "value": "#161B2C" },
+    { "name": "bg_primary", "value": "#F6F1EA" },
+    { "name": "bg_card", "value": "#FFFDF9" },
+    { "name": "ink_primary", "value": "#3A3340" },
+    { "name": "ink_secondary", "value": "#6E6679" },
+    { "name": "line", "value": "#ECE4DA" },
+    { "name": "accent", "value": "#8B7FD6" },
+    { "name": "accent_strong", "value": "#6F62C4" },
+    { "name": "accent_text", "value": "#5E52B0" },
+    { "name": "accent_soft", "value": "#1A8B7FD6" },
+    { "name": "pro_gold", "value": "#9A6A12" },
+    { "name": "danger", "value": "#D93036" },
+    { "name": "success", "value": "#2E7D4F" },
+    { "name": "scrim", "value": "#66000000" },
+    { "name": "on_accent", "value": "#FFFFFF" },
+    { "name": "media_ink_dim", "value": "#C9C3D8" },
+    { "name": "glass_bg", "value": "#B812141C" },
+    { "name": "glass_border", "value": "#29FFFFFF" },
+    { "name": "glass_ink", "value": "#F5F2FB" },
+    { "name": "glass_ink_dim", "value": "#C9C3D8" },
+    { "name": "glass_fill", "value": "#1AFFFFFF" }
+  ]
+}

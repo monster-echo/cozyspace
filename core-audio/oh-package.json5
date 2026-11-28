@@ -1,0 +1,9 @@
+{
+  "name": "core-audio",
+  "version": "1.0.0",
+  "description": "全系列共享音频引擎：程序化环境音与 Lofi 合成、多轨无缝混音、后台播放与锁屏播控",
+  "main": "Index.ets",
+  "author": "zhongbei",
+  "license": "Apache-2.0",
+  "dependencies": {}
+}

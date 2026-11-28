@@ -1,0 +1,37 @@
+# Build outputs
+build/
+entry/build/
+**/build/
+*.hap
+*.app
+
+# Dependencies
+oh_modules/
+node_modules/
+entry/oh_modules/
+*.har
+
+# Hvigor cache / logs / generated
+.hvigor/
+BuildProfile.ets
+
+# Signing materials — never commit
+*.p7b
+*.p12
+*.cer
+*.csr
+*.keystore
+*.jks
+
+# Local machine config
+local.properties
+.local/
+
+# IDE / OS
+.idea/
+.DS_Store
+
+# 应用市场素材与演示产物（本地保留，不上传）
+store-screenshots/
+store-assets/
+audio-lab/out/
