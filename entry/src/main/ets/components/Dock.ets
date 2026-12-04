@@ -96,7 +96,7 @@ export struct Dock {
       } })
       DockItem({ icon: $r('sys.symbol.picture'), label: '场景', onTap: (): void => this.store.openSheet(SheetKind.SCENES) })
       DockItem({ icon: $r('sys.symbol.checkmark_square'), label: '待办', onTap: (): void => {
-        this.store.openSheet(SheetKind.TODO);
+        this.store.openPage('todo');
       } })
       DockItem({ icon: $r('sys.symbol.star'), label: '图鉴', onTap: (): void => this.store.openPage('stats') })
     }

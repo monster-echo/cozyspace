@@ -1,17 +1,17 @@
-import { common } from '@kit.AbilityKit';
-import { PrivacyConsentDialog, PrivacyConsentText, ToastHost } from 'core-shell';
+import { SheetHeader, ToastHost } from 'core-shell';
 import { AppStore, Page, SheetKind } from '../services/AppStore';
 import { TimerStage } from '../services/FocusTimer';
 import { Glass, Motion } from '../common/CozyUi';
 import { SceneStage } from '../components/SceneStage';
 import { Dock, TopBar } from '../components/Dock';
 import { CompanionBadge, CompletionCard, TimerCapsule } from '../components/TimerCapsule';
+import { FlipClock } from '../components/FlipClock';
 import { TimerSheet } from '../sheets/TimerSheet';
 import { MixerSheet } from '../sheets/MixerSheet';
 import { SceneSheet } from '../sheets/SceneSheet';
-import { TodoSheet } from '../sheets/TodoSheet';
 import { ProPageParams, ProSheet } from '../sheets/ProSheet';
 import { StatsPage } from './StatsPage';
+import { TodoPage } from './TodoPage';
 import { LegalDocPage } from './LegalDocPage';
 import { LegalParams, SettingsPage } from './SettingsPage';
 import { ProPage } from './ProPage';
@@ -29,7 +29,6 @@ const HINT_MS: number = 9000;
 @ComponentV2
 struct Index {
   @Local store: AppStore = AppStore.getInstance();
-  @Local showPrivacy: boolean = false;
   /** 首页是否可见（没被二级页盖住）；不可见时停掉场景动效 */
   @Local navBarVisible: boolean = true;
   /** 首次进入的轻提示文案；空串表示不显示 */
@@ -84,10 +83,6 @@ struct Index {
 
   private onStoreReady(): void {
     this.store.applyBars(this.navBarVisible);
-    if (!this.store.privacyAccepted) {
-      this.showPrivacy = true;
-      return;
-    }
     // 冷启动：控件先留在画面上，直到用户第一次触摸才开始 5 秒倒计时
     this.store.controlsVisible = true;
     this.maybeRainHint();
@@ -126,31 +121,9 @@ struct Index {
     this.store.applyBars(visible);
   }
 
-  private consentText(): PrivacyConsentText {
-    const text: PrivacyConsentText = {
-      appName: '治愈空间',
-      tagline: '日系治愈场景 · 番茄专注 · 环境音混音，纯单机运行',
-      points: [
-        '专注记录、待办、混音与摆件只保存在本机，我们不设云端副本，也没有账号体系。',
-        '场景画面与环境音都由本机实时生成，不读取相册、位置或任何个人敏感信息。',
-        '网络只在购买 Pro 时由华为应用内支付使用，其余功能飞行模式下照常可用。',
-        '备份导出与恢复都由系统文件选择器在你确认后完成。'
-      ]
-    };
-    return text;
-  }
-
   /** 专注中（含暂停与休息）：控件隐藏后仍保留极简时钟。 */
   private focusing(): boolean {
     return this.store.timer.stage !== TimerStage.IDLE;
-  }
-
-  @Builder
-  appLogo() {
-    Image($r('app.media.startIcon'))
-      .width(48)
-      .height(48)
-      .borderRadius(14)
   }
 
   @Builder
@@ -247,16 +220,16 @@ struct Index {
     Stack({ alignContent: Alignment.Top }) {
       Scroll() {
         Column() {
+          SheetHeader({ title: this.sheetTitle() })
+            .padding({ left: 16, right: 16 })
           if (this.store.sheet === SheetKind.TIMER) {
             TimerSheet({ store: this.store })
           } else if (this.store.sheet === SheetKind.MIXER) {
             MixerSheet({ store: this.store })
           } else if (this.store.sheet === SheetKind.SCENES) {
             SceneSheet({ store: this.store })
-          } else if (this.store.sheet === SheetKind.TODO) {
-            TodoSheet({ store: this.store })
           } else if (this.store.sheet === SheetKind.PRO) {
-            ProSheet({ store: this.store })
+            ProSheet({ store: this.store, priceText: this.store.proPriceText })
           }
         }
         .width('100%')
@@ -274,12 +247,29 @@ struct Index {
     .height('100%')
   }
 
+  /** 各面板统一的标题（系统不设 title，标题由 SheetHeader 画）。 */
+  private sheetTitle(): string {
+    const sheet: string = this.store.sheet;
+    if (sheet === SheetKind.SCENES) {
+      return '场景与氛围';
+    }
+    if (sheet === SheetKind.MIXER) {
+      return '声音混音台';
+    }
+    if (sheet === SheetKind.PRO) {
+      return '治愈空间 Pro';
+    }
+    return '专注计时';
+  }
+
   /** 面板参数随内容变化：场景面板默认铺到大半屏，其余先贴合内容、可上拉。 */
   private sheetOptions(): SheetOptions {
     const sheet: string = this.store.sheet;
     const options: SheetOptions = {
       preferType: SheetType.BOTTOM,
-      showClose: true,
+      // 全系列统一：系统把手 + 面板内标题（设了系统 title 系统就不画把手）
+      dragBar: true,
+      showClose: false,
       backgroundColor: $r('app.color.bg_primary'),
       onWillDismiss: (action: DismissSheetAction): void => {
         this.store.closeSheet();
@@ -291,19 +281,12 @@ struct Index {
     }
     if (sheet === SheetKind.SCENES) {
       options.detents = [SheetSize.LARGE, SheetSize.MEDIUM];
-      options.title = { title: '场景与氛围' };
     } else if (sheet === SheetKind.MIXER) {
       options.detents = [SheetSize.MEDIUM, SheetSize.LARGE];
-      options.title = { title: '声音混音台' };
     } else if (sheet === SheetKind.PRO) {
       options.detents = [SheetSize.MEDIUM, SheetSize.LARGE];
-      options.title = { title: '治愈空间 Pro' };
-    } else if (sheet === SheetKind.TODO) {
-      options.detents = [SheetSize.FIT_CONTENT, SheetSize.LARGE];
-      options.title = { title: '今日轻待办' };
     } else {
       options.detents = [SheetSize.FIT_CONTENT, SheetSize.LARGE];
-      options.title = { title: '专注计时' };
     }
     return options;
   }
@@ -314,6 +297,12 @@ struct Index {
     if (name === Page.STATS) {
       NavDestination() {
         StatsPage({ store: this.store })
+      }
+      .hideTitleBar(true)
+      .backgroundColor($r('app.color.bg_primary'))
+    } else if (name === Page.TODO) {
+      NavDestination() {
+        TodoPage({ store: this.store })
       }
       .hideTitleBar(true)
       .backgroundColor($r('app.color.bg_primary'))
@@ -364,28 +353,9 @@ struct Index {
         if (this.store.sheet === SheetKind.NONE) {
           ToastHost()
         }
-        PrivacyConsentDialog({
-          show: this.showPrivacy,
-          text: this.consentText(),
-          onAccept: (): void => {
-            this.showPrivacy = false;
-            this.store.acceptPrivacy().then((): void => {
-              this.store.consumePendingAction();
-            }).catch((): void => {
-            });
-            this.store.controlsVisible = true;
-            this.maybeRainHint();
-          },
-          onDecline: (): void => {
-            this.showPrivacy = false;
-            this.store.declinePrivacy();
-            (this.getUIContext().getHostContext() as common.UIAbilityContext).terminateSelf();
-          },
-          onOpenDoc: (docType: string): void => {
-            this.store.openPage(Page.LEGAL, new LegalParams(docType));
-          }
-        }) {
-          this.appLogo()
+        if (this.store.clockOpen) {
+          FlipClock({ store: this.store })
+            .transition(TransitionEffect.OPACITY.animation({ duration: Motion.FADE }))
         }
       }
       .width('100%')

@@ -1,43 +1,5 @@
 import { AppStore, SheetKind } from '../services/AppStore';
 import { SceneStage } from '../components/SceneStage';
-import { IconGlyph } from '../components/CozyControls';
-
-/** 一条 Pro 权益：图标 + 一句话。 */
-@ComponentV2
-export struct BenefitRow {
-  @Param icon: Resource = $r('sys.symbol.picture');
-  @Param title: string = '';
-  @Param desc: string = '';
-
-  build() {
-    Row({ space: 12 }) {
-      Column() {
-        IconGlyph({ name: this.icon, glyphSize: 24, color: $r('app.color.accent_strong') })
-      }
-      .width(44)
-      .height(44)
-      .borderRadius(14)
-      .backgroundColor($r('app.color.accent_soft'))
-      .justifyContent(FlexAlign.Center)
-
-      Column({ space: 3 }) {
-        Text(this.title)
-          .fontSize(15)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.ink_primary'))
-          .maxLines(1)
-        Text(this.desc)
-          .fontSize(12)
-          .lineHeight(17)
-          .fontColor($r('app.color.ink_secondary'))
-      }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width('100%')
-    .padding({ top: 8, bottom: 8 })
-  }
-}
 
 /**
  * 半屏 Pro 预览：用户点到 Pro 功能时从底部弹出，只做预览与引导，真正的支付在 ProPage。
@@ -46,6 +8,8 @@ export struct BenefitRow {
 @ComponentV2
 export struct ProSheet {
   @Param store: AppStore = AppStore.getInstance();
+  /** 调用方从商店同步到的价格；空串表示还没拿到，按钮只写动作不写价格 */
+  @Param priceText: string = '';
 
   build() {
     Column({ space: 14 }) {
@@ -71,7 +35,7 @@ export struct ProSheet {
               .fontSize(22)
               .fontWeight(FontWeight.Bold)
               .fontColor('#F8F6FC')
-            Text('一次买断 · 永久陪伴 · 无订阅')
+            Text('一次买断 · 永久陪伴')
               .fontSize(13)
               .fontColor('#E6E1F2')
           }
@@ -86,28 +50,13 @@ export struct ProSheet {
       .borderRadius(20)
       .clip(true)
 
-      Column() {
-        BenefitRow({
-          icon: $r('sys.symbol.picture'),
-          title: '全部治愈动态场景与昼夜 / 晴雨氛围',
-          desc: '海边小屋、秋日列车、樱花阳台、雪夜木屋，未来新增场景免费获得'
-        })
-        BenefitRow({
-          icon: $r('sys.symbol.speaker_wave_2'),
-          title: '全套 Lofi 电台与 20+ 环境白噪音',
-          desc: '4 轨混音、不限量保存混音预设'
-        })
-        BenefitRow({
-          icon: $r('sys.symbol.heart'),
-          title: '全部陪伴摆件',
-          desc: '香薰蜡烛、旅行相框、复古收音机与暖色串灯'
-        })
-      }
-      .width('100%')
-      .borderRadius(20)
-      .backgroundColor($r('app.color.bg_card'))
+      Text('全部场景 · Lofi 电台 · 环境音 · 高阶摆件')
+        .fontSize(13)
+        .fontColor($r('app.color.ink_secondary'))
+        .width('100%')
+        .padding({ left: 16, right: 16 })
 
-      Button('¥28 立即解锁')
+      Button('查看 Pro')
         .width('100%')
         .height(48)
         .fontSize(16)
@@ -119,25 +68,6 @@ export struct ProSheet {
           this.store.sheet = SheetKind.NONE;
           this.store.openPage('pro');
         })
-      Button('恢复购买')
-        .width('100%')
-        .height(44)
-        .fontSize(15)
-        .fontColor($r('app.color.ink_primary'))
-        .backgroundColor(Color.Transparent)
-        .borderRadius(14)
-        .border({ width: 1, color: $r('app.color.line') })
-        .onClick((): void => {
-          const params: ProPageParams = new ProPageParams(true);
-          this.store.sheet = SheetKind.NONE;
-          this.store.openPage('pro', params);
-        })
-      Text('同一华为账号下手机 / 平板 / 电脑通用 · 退款按华为应用市场规则')
-        .fontSize(12)
-        .lineHeight(18)
-        .fontColor($r('app.color.ink_secondary'))
-        .textAlign(TextAlign.Center)
-        .width('100%')
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 4, bottom: 24 })

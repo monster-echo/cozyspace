@@ -13,6 +13,7 @@ import { BackupBundle, BackupCodec, BackupSettings } from '../data/BackupCodec';
 import { BUILTIN_TAGS, FocusSession, Limits, MixPreset, MotionMode, TodoItem } from '../data/Types';
 import { TimerResult, TimerStage, FocusTimer } from './FocusTimer';
 import { FocusLiveView, LiveFocusState } from './FocusLiveView';
+import { FocusNotification } from './FocusNotification';
 import { CardSnapshot, CozyCard } from './CozyCard';
 import { formatClock } from '../common/Format';
 import { SceneCatalog } from '../scenes/SceneCatalog';
@@ -50,6 +51,7 @@ class Key {
 /** 二级页面的路由名：首页的 navDestination 按它分发（NavPathStack，不再用 router 页面栈）。 */
 export class Page {
   static readonly STATS: string = 'stats';
+  static readonly TODO: string = 'todo';
   static readonly SETTINGS: string = 'settings';
   static readonly PRO: string = 'pro';
   static readonly LEGAL: string = 'legal';
@@ -159,6 +161,8 @@ export class AppStore {
 
   // ---- Pro
   @Trace isPro: boolean = false;
+  /** 商店同步到的价格；空串表示还没拿到，UI 不显示本地兜底价 */
+  @Trace proPriceText: string = '';
 
   // ---- 待办
   @Trace todos: TodoItem[] = [];
@@ -182,6 +186,8 @@ export class AppStore {
   @Trace bottomInsetVp: number = 0;
   @Trace sheet: string = SheetKind.NONE;
   @Trace completion: TimerResult | null = null;
+  /** 极简大时钟 / 翻转屏保是否覆盖在首页之上 */
+  @Trace clockOpen: boolean = false;
   /** 防烧屏：时钟的微移偏移（vp） */
   @Trace burnShift: number = 0;
 
@@ -221,7 +227,9 @@ export class AppStore {
   async init(context: common.Context): Promise<void> {
     this.context = context;
     this.prefs.openSync(context);
-    this.privacyAccepted = this.prefs.getBool(Key.PRIVACY, false);
+    // 隐私声明由平台隐私托管在应用启动前完成，应用内不再二次拦截。
+    this.privacyAccepted = true;
+    this.prefs.put(Key.PRIVACY, true);
     this.engine.onSkip = (forward: boolean): void => {
       this.cycleLofi(forward);
     };
@@ -234,14 +242,12 @@ export class AppStore {
     } catch (_e) {
       this.systemReducedMotion = false;
     }
-    if (this.privacyAccepted) {
-      // 数据库打不开不该拖住整个界面：专注记录暂不可写，其余照常
-      try {
-        await this.db.open(context);
-        await this.refreshStats();
-      } catch (e) {
-        hilog.error(0x0001, TAG, 'database unavailable: %{public}s', JSON.stringify(e));
-      }
+    // 数据库打不开不该拖住整个界面：专注记录暂不可写，其余照常
+    try {
+      await this.db.open(context);
+      await this.refreshStats();
+    } catch (e) {
+      hilog.error(0x0001, TAG, 'database unavailable: %{public}s', JSON.stringify(e));
     }
     this.ready = true;
     this.publishCard();
@@ -302,19 +308,6 @@ export class AppStore {
   /** 当前窗口是否按宽屏（平板横屏 / 2in1）布局。 */
   get isWide(): boolean {
     return this.windowWidthVp >= 600;
-  }
-
-  /** 首次同意隐私协议后调用：此时才能开始落库。 */
-  async acceptPrivacy(): Promise<void> {
-    this.privacyAccepted = true;
-    this.prefs.put(Key.PRIVACY, true);
-    await this.prefs.flush();
-    await this.db.open(this.context as common.Context);
-    await this.refreshStats();
-  }
-
-  declinePrivacy(): void {
-    this.privacyAccepted = false;
   }
 
   private loadAll(): void {
@@ -837,6 +830,9 @@ export class AppStore {
   startFocus(): void {
     this.timer.start();
     this.syncLiveView();
+    if (this.context) {
+      FocusNotification.request(this.context as common.UIAbilityContext).catch((): void => {});
+    }
     // 北极星流程：一次点击开始专注，同时把当前氛围音带起来
     if (this.hasSound && !this.engine.isPlaying) {
       this.engine.play().catch((): void => {
@@ -996,6 +992,9 @@ export class AppStore {
     if (result.completed) {
       if (this.chimeOn) {
         this.engine.playSfx('chime_focus_done');
+      }
+      if (this.context) {
+        FocusNotification.publish(Math.floor(result.seconds / 60));
       }
       this.completion = result;
       if (this.autoBreak) {
@@ -1162,13 +1161,13 @@ export class AppStore {
     this.persistSoon();
   }
 
-  /** 专注进行中且用户开着常亮时，屏幕不熄；其余时间交还给系统。 */
+  /** 专注进行中且用户开着常亮时，屏幕不熄；大时钟打开时始终常亮。 */
   applyKeepScreenOn(): void {
     const win: window.Window | null = this.mainWindow;
     if (!win) {
       return;
     }
-    const keep: boolean = this.keepScreenOn && this.timer.stage !== TimerStage.IDLE;
+    const keep: boolean = this.clockOpen || (this.keepScreenOn && this.timer.stage !== TimerStage.IDLE);
     win.setWindowKeepScreenOn(keep).catch((e: Error): void => {
       hilog.warn(0x0001, TAG, 'keepScreenOn failed %{public}s', e.message);
     });
@@ -1277,6 +1276,7 @@ export class AppStore {
       todayMinutes: Math.floor(this.todaySeconds / 60),
       streakDays: this.streakDays,
       sceneName: this.sceneDef().name,
+      sceneTint: SceneCatalog.tint(this.sceneId, this.phase),
       phaseName: SceneCatalog.phaseName(this.phase),
       focusing: focusing,
       hint: hint
@@ -1348,6 +1348,20 @@ export class AppStore {
   closeSheet(): void {
     this.endPreview();
     this.sheet = SheetKind.NONE;
+    this.wakeControls();
+  }
+
+  /** 打开极简大时钟：收起面板、保持常亮；计时照常走。 */
+  openClock(): void {
+    this.sheet = SheetKind.NONE;
+    this.clockOpen = true;
+    this.applyKeepScreenOn();
+  }
+
+  /** 轻点任意处退出大时钟，回到原来的场景。 */
+  closeClock(): void {
+    this.clockOpen = false;
+    this.applyKeepScreenOn();
     this.wakeControls();
   }
 

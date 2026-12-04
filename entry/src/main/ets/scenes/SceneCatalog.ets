@@ -94,6 +94,17 @@ export class SceneCatalog {
     return phase === 'day' ? '白昼' : (phase === 'dusk' ? '黄昏' : '夜晚');
   }
 
+  /** 场景主色（十六进制）：桌面卡片拿它当渐变起点，不额外维护一套色板。 */
+  static tint(sceneId: string, phase: Phase): string {
+    const parts: string[] = SceneCatalog.palette(sceneId, phase).skyBottom.split(',');
+    let out: string = '#';
+    for (let i = 0; i < 3; i++) {
+      const n: number = Math.max(0, Math.min(255, Number(parts[i])));
+      out += (n < 16 ? '0' : '') + n.toString(16);
+    }
+    return out;
+  }
+
   static weatherName(weather: Weather): string {
     return weather === 'clear' ? '晴' : (weather === 'rain' ? '雨' : '雪');
   }

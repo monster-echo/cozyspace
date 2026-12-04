@@ -194,8 +194,15 @@ export struct TimerSheet {
           subtitle: `番茄钟结束后直接开始 ${this.store.breakMinutes} 分钟休息`,
           showToggle: true,
           toggleOn: this.store.autoBreak,
-          isLast: true,
+          isLast: false,
           onToggle: (on: boolean): void => this.store.setAutoBreak(on)
+        })
+        SettingsRow({
+          title: '大时钟',
+          subtitle: '全屏看时间与剩余专注，轻点退出',
+          showArrow: true,
+          isLast: true,
+          onRowClick: (): void => this.store.openClock()
         })
       }
       Blank().height(16)

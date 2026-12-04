@@ -22,6 +22,7 @@ export struct SettingsPage {
   @Local confirmClear: boolean = false;
   @Local pendingRestore: BackupBundle | null = null;
   @Local restoring: boolean = false;
+  @Local section: string = '';
 
   aboutToAppear(): void {
     bundleManager.getBundleInfoForSelf(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT).then((info) => {
@@ -101,6 +102,86 @@ export struct SettingsPage {
     return new LegalParams(doc);
   }
 
+  @Builder
+  hub() {
+    Column({ space: 14 }) {
+      this.proCard()
+      SettingsGroup() {
+        SettingsRow({ title: '外观', subtitle: '主题、动效与专注显示', showArrow: true, onRowClick: (): void => { this.section = 'appearance'; } })
+        SettingsRow({ title: '数据', subtitle: '备份、恢复与清除记录', showArrow: true, onRowClick: (): void => { this.section = 'data'; } })
+        SettingsRow({ title: '关于', subtitle: '协议、联系与版本', showArrow: true, isLast: true, onRowClick: (): void => { this.section = 'about'; } })
+      }
+    }
+    .width('100%')
+  }
+
+  @Builder
+  sectionHeader(title: string) {
+    Row({ space: 6 }) {
+      IconGlyph({ name: $r('sys.symbol.chevron_left'), glyphSize: 20, color: $r('app.color.ink_primary') })
+      Text(title).fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink_primary'))
+    }
+    .width('100%')
+    .height(44)
+    .onClick((): void => { this.section = ''; })
+    .accessibilityText('返回设置')
+  }
+
+  @Builder
+  proCard() {
+    if (this.store.isPro) {
+      Row({ space: 10 }) {
+        IconGlyph({ name: $r('sys.symbol.crown_fill'), glyphSize: 24, color: $r('app.color.pro_gold') })
+        Column({ space: 3 }) {
+          Text('已解锁 Pro').fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink_primary'))
+          Text('全部场景、声音与摆件都已打开').fontSize(12).fontColor($r('app.color.ink_secondary'))
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.width('100%').padding(16).borderRadius(20).backgroundColor($r('app.color.bg_card')).border({ width: 1, color: '#C9922E' })
+    } else {
+      Row({ space: 10 }) {
+        IconGlyph({ name: $r('sys.symbol.crown'), glyphSize: 26, color: $r('app.color.pro_gold') })
+        Column({ space: 3 }) {
+          Text('解锁 Pro').fontSize(16).fontWeight(FontWeight.Bold).fontColor($r('app.color.ink_primary'))
+          Text('全部场景、昼夜晴雨、全套声音与摆件').fontSize(12).fontColor($r('app.color.ink_secondary'))
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      }.width('100%').padding(16).borderRadius(20).backgroundColor($r('app.color.bg_card')).border({ width: 1, color: '#C9922E' })
+      .accessibilityText('查看 Pro')
+      .onClick((): void => this.store.openPage('pro'))
+    }
+  }
+
+  @Builder
+  sectionView() {
+    Column({ space: 14 }) {
+      if (this.section === 'appearance') {
+        this.sectionHeader('外观')
+        SectionTitle({ text: '偏好', inset: 0 })
+        SettingsGroup() {
+          SettingsRow({ title: '外观', subtitle: '统计与设置页面的深浅色', valueText: THEME_NAMES[THEMES.indexOf(this.store.themeMode)], showArrow: true, onRowClick: (): void => this.cycleTheme() })
+          SettingsRow({ title: '减弱动态效果', subtitle: '省电模式下场景静止', valueText: MOTION_NAMES[MOTIONS.indexOf(this.store.motionMode)], onRowClick: (): void => this.cycleMotion() })
+          SettingsRow({ title: '专注时屏幕常亮', showToggle: true, toggleOn: this.store.keepScreenOn, onToggle: (on: boolean): void => this.store.setKeepScreenOn(on) })
+          SettingsRow({ title: '完成柔和提示音', showToggle: true, toggleOn: this.store.chimeOn, isLast: true, onToggle: (on: boolean): void => this.store.setChimeOn(on) })
+        }
+      } else if (this.section === 'data') {
+        this.sectionHeader('数据')
+        SettingsGroup() {
+          SettingsRow({ title: '备份导出', subtitle: '记录、待办、混音与偏好存成 JSON', showArrow: true, onRowClick: (): void => { this.exportBackup().catch((): void => {}); } })
+          SettingsRow({ title: '从备份恢复', subtitle: '选择备份，预览后合并或覆盖', showArrow: true, onRowClick: (): void => { this.pickBackup().catch((): void => {}); } })
+          SettingsRow({ title: '清除全部专注记录', subtitle: '只删记录，场景与摆件不变', danger: true, isLast: true, onRowClick: (): void => { this.confirmClear = true; } })
+        }
+      } else {
+        this.sectionHeader('关于')
+        SettingsGroup() {
+          SettingsRow({ title: '联系我们', subtitle: SUPPORT_EMAIL, showArrow: true, onRowClick: (): void => ToastQueue.show('写信到 ' + SUPPORT_EMAIL) })
+          SettingsRow({ title: '隐私政策', showArrow: true, onRowClick: (): void => this.store.openPage('legal', this.legalParam('privacy')) })
+          SettingsRow({ title: '用户协议', showArrow: true, onRowClick: (): void => this.store.openPage('legal', this.legalParam('agreement')) })
+          SettingsRow({ title: '版本', valueText: this.version, isLast: true })
+        }
+      }
+    }
+    .width('100%')
+  }
+
   build() {
     Stack() {
       Column() {
@@ -109,161 +190,11 @@ export struct SettingsPage {
   } })
         Scroll() {
           Column({ space: 14 }) {
-            // Pro 状态卡
-            if (this.store.isPro) {
-              Row({ space: 10 }) {
-                IconGlyph({ name: $r('sys.symbol.crown_fill'), glyphSize: 24, color: $r('app.color.pro_gold') })
-                Column({ space: 3 }) {
-                  Text('已解锁 Pro · 感谢支持')
-                    .fontSize(16)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor($r('app.color.ink_primary'))
-                  Text('全部场景、声音与摆件都已打开')
-                    .fontSize(12)
-                    .fontColor($r('app.color.ink_secondary'))
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-              }
-              .width('100%')
-              .padding(16)
-              .borderRadius(20)
-              .backgroundColor($r('app.color.bg_card'))
-              .border({ width: 1, color: '#C9922E' })
+            if (this.section === '') {
+              this.hub()
             } else {
-              Row({ space: 10 }) {
-                IconGlyph({ name: $r('sys.symbol.crown'), glyphSize: 26, color: $r('app.color.pro_gold') })
-                Column({ space: 3 }) {
-                  Text('解锁 Pro · ¥28 一次买断')
-                    .fontSize(16)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor($r('app.color.ink_primary'))
-                  Text('全部场景、昼夜晴雨、全套声音与摆件')
-                    .fontSize(12)
-                    .fontColor($r('app.color.ink_secondary'))
-                }
-                .layoutWeight(1)
-                .alignItems(HorizontalAlign.Start)
-                Image($r('app.media.ic_shell_chevron_right'))
-                  .width(16)
-                  .height(16)
-                  .fillColor($r('app.color.ink_secondary'))
-                  .accessibilityLevel('no')
-              }
-              .width('100%')
-              .padding(16)
-              .borderRadius(20)
-              .backgroundColor($r('app.color.bg_card'))
-              .border({ width: 1, color: '#C9922E' })
-              .accessibilityText('解锁 Pro，28 元一次买断')
-              .onClick((): void => this.store.openPage('pro'))
+              this.sectionView()
             }
-
-            SectionTitle({ text: '偏好', inset: 16 })
-            SettingsGroup() {
-              SettingsRow({
-                title: '外观',
-                subtitle: '统计与设置页面的深浅色',
-                valueText: THEME_NAMES[THEMES.indexOf(this.store.themeMode)],
-                showArrow: false,
-                isLast: false,
-                onRowClick: (): void => this.cycleTheme()
-              })
-              SettingsRow({
-                title: '减弱动态效果',
-                subtitle: '省电模式下场景保持静止，只留高清插画',
-                valueText: MOTION_NAMES[MOTIONS.indexOf(this.store.motionMode)],
-                isLast: false,
-                onRowClick: (): void => this.cycleMotion()
-              })
-              SettingsRow({
-                title: '专注时屏幕常亮',
-                subtitle: '架在支架上当桌面摆件时建议打开',
-                showToggle: true,
-                toggleOn: this.store.keepScreenOn,
-                isLast: false,
-                onToggle: (on: boolean): void => this.store.setKeepScreenOn(on)
-              })
-              SettingsRow({
-                title: '完成柔和提示音',
-                subtitle: '番茄钟结束、待办勾选时轻轻响一声',
-                showToggle: true,
-                toggleOn: this.store.chimeOn,
-                isLast: true,
-                onToggle: (on: boolean): void => this.store.setChimeOn(on)
-              })
-            }
-
-            SectionTitle({ text: '数据自主', inset: 16 })
-            SettingsGroup() {
-              SettingsRow({
-                title: '备份导出',
-                subtitle: '专注记录、待办、混音预设、摆件与偏好，存成一个 JSON 文件',
-                showArrow: true,
-                isLast: false,
-                onRowClick: (): void => {
-                  this.exportBackup().catch((): void => {
-                  });
-                }
-              })
-              SettingsRow({
-                title: '从备份恢复',
-                subtitle: '选一个备份文件，预览后选择合并或覆盖',
-                showArrow: true,
-                isLast: false,
-                onRowClick: (): void => {
-                  this.pickBackup().catch((): void => {
-                  });
-                }
-              })
-              SettingsRow({
-                title: '清除全部专注记录',
-                subtitle: '只删记录，场景与摆件不受影响',
-                danger: true,
-                isLast: true,
-                onRowClick: (): void => {
-                  this.confirmClear = true;
-                }
-              })
-            }
-
-            SectionTitle({ text: '关于', inset: 16 })
-            SettingsGroup() {
-              SettingsRow({
-                title: '联系我们',
-                subtitle: SUPPORT_EMAIL,
-                showArrow: true,
-                isLast: false,
-                onRowClick: (): void => ToastQueue.show('写信到 ' + SUPPORT_EMAIL)
-              })
-              SettingsRow({
-                title: '隐私政策',
-                subtitle: '我们收集什么、存在哪里',
-                showArrow: true,
-                isLast: false,
-                onRowClick: (): void => this.store.openPage('legal', this.legalParam('privacy'))
-              })
-              SettingsRow({
-                title: '用户协议',
-                showArrow: true,
-                isLast: false,
-                onRowClick: (): void => this.store.openPage('legal', this.legalParam('agreement'))
-              })
-              SettingsRow({
-                title: '版本',
-                valueText: this.version,
-                isLast: true,
-                onRowClick: (): void => {
-                }
-              })
-            }
-            Text('纯单机运行 · 飞行模式可用 · 无广告无账号')
-              .fontSize(12)
-              .fontColor($r('app.color.ink_secondary'))
-              .width('100%')
-              .textAlign(TextAlign.Center)
-              .margin({ top: 6 })
-            Blank().height(24)
           }
           .width('100%')
           .padding({ left: 16, right: 16, top: 4 })

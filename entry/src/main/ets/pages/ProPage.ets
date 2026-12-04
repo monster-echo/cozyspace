@@ -5,7 +5,7 @@ import { PRO_PRODUCT, AppStore } from '../services/AppStore';
 import { SceneStage } from '../components/SceneStage';
 
 /**
- * P8 Pro 购买页：全系列统一模板（插画 → 标题 → 权益 → 对比 → 主按钮 → 恢复购买）。
+ * P8 Pro 购买页：插画 → 标题 → 权益 → 主按钮 → 恢复购买。
  * 只换顶部插画与文案；支付走 core-iap，成功后把「是否解锁 + 商品 ID」落到本机。
  */
 @ComponentV2
@@ -36,6 +36,7 @@ export struct ProPage {
         this.product = catalog.items[0];
       }
       this.priceKnown = catalog.fromStore;
+      this.store.proPriceText = catalog.fromStore && catalog.items.length > 0 ? catalog.items[0].priceText : '';
     }).catch((): void => {
     });
     this.maybeRestore();
@@ -119,17 +120,7 @@ export struct ProPage {
     return list;
   }
 
-  private comparison(): string[] {
-    return [
-      '治愈场景：免费 2 套（雨夜书房、街角咖啡馆），Pro 全部 6 套并含未来新增',
-      '昼夜与天气：免费使用场景默认氛围，Pro 可自由切换',
-      '环境音：免费 6 种、同时 3 轨，Pro 全部 23 种、同时 4 轨',
-      'Lofi 电台：免费 3 个，Pro 全部 15 个',
-      '混音预设：免费保存 2 个，Pro 不限',
-      '陪伴摆件：3 个基础摆件所有人都能用星光兑换，Pro 另解锁 4 个高阶摆件',
-      '番茄钟、正计时、待办、统计、备份：免费与 Pro 完全相同，永远没有广告'
-    ];
-  }
+
 
   @Builder
   hero() {
@@ -150,11 +141,11 @@ export struct ProPage {
         .height(110)
         .linearGradient({ angle: 180, colors: [['#00000000', 0], ['#D912141C', 1]] })
       Column({ space: 4 }) {
-        Text(this.store.isPro ? '治愈空间 Pro 已激活' : '治愈空间 Pro')
+        Text(this.store.isPro ? 'Pro 已解锁' : '治愈空间 Pro')
           .fontSize(22)
           .fontWeight(FontWeight.Bold)
           .fontColor('#F8F6FC')
-        Text('一次买断 · 永久陪伴 · 无订阅 · 无广告')
+        Text('一次买断 · 永久陪伴')
           .fontSize(13)
           .fontColor('#E6E1F2')
       }
@@ -169,16 +160,18 @@ export struct ProPage {
 
   build() {
     Column() {
-      AppTopBar({ title: '解锁 Pro', onBack: (): void => {
-    this.store.pathStack.pop();
-  } })
+      AppTopBar({
+        title: '解锁 Pro',
+        onBack: (): void => {
+          this.store.pathStack.pop();
+        }
+      })
       PageShell({ maxWidth: 640 }) {
         Scroll() {
           ProStoreView({
-            title: this.store.isPro ? '感谢一路陪伴' : '把整个治愈空间带回家',
-            subtitle: '一次买断 · 永久使用 · 无订阅',
+            title: this.store.isPro ? 'Pro 已解锁' : '解锁治愈空间 Pro',
+            subtitle: '一次买断 · 永久使用',
             benefits: this.benefits(),
-            comparison: this.comparison(),
             product: this.product,
             priceKnown: this.priceKnown,
             isPro: this.store.isPro,
@@ -187,10 +180,12 @@ export struct ProPage {
             statusMsg: this.statusMsg,
             onBuy: (): void => {
               this.buy().catch((): void => {
+                this.busy = false;
               });
             },
             onRestore: (): void => {
               this.restore().catch((): void => {
+                this.busy = false;
               });
             }
           }) {
@@ -206,7 +201,6 @@ export struct ProPage {
     }
     .width('100%')
     .height('100%')
-    .padding({ top: this.store.topInsetVp })
     .backgroundColor($r('app.color.bg_primary'))
   }
 }

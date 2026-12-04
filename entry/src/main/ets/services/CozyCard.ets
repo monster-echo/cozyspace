@@ -11,6 +11,8 @@ export interface CardSnapshot {
   todayMinutes: number;
   streakDays: number;
   sceneName: string;
+  /** 场景主色（#rrggbb），卡片渐变起点；空串 = 没有场景 */
+  sceneTint: string;
   phaseName: string;
   focusing: boolean;
   hint: string;
@@ -22,6 +24,7 @@ export interface CardPayload {
   todayMinutes: number;
   streakDays: number;
   sceneName: string;
+  sceneTint: string;
   phaseName: string;
   focusing: boolean;
   hint: string;
@@ -40,10 +43,11 @@ export class CozyCard {
       hasToday: false,
       todayMinutes: 0,
       streakDays: 0,
-      sceneName: '雨夜书房',
-      phaseName: '夜晚',
+      sceneName: '',
+      sceneTint: '#2B3350',
+      phaseName: '',
       focusing: false,
-      hint: '点按开始专注'
+      hint: '点按开始'
     };
     return snapshot;
   }
@@ -54,6 +58,7 @@ export class CozyCard {
       todayMinutes: snapshot.todayMinutes,
       streakDays: snapshot.streakDays,
       sceneName: snapshot.sceneName,
+      sceneTint: snapshot.sceneTint,
       phaseName: snapshot.phaseName,
       focusing: snapshot.focusing,
       hint: snapshot.hint
@@ -76,10 +81,11 @@ export class CozyCard {
         hasToday: raw.hasToday === true,
         todayMinutes: typeof raw.todayMinutes === 'number' ? Math.max(0, raw.todayMinutes) : 0,
         streakDays: typeof raw.streakDays === 'number' ? Math.max(0, raw.streakDays) : 0,
-        sceneName: typeof raw.sceneName === 'string' && raw.sceneName.length > 0 ? raw.sceneName : '雨夜书房',
-        phaseName: typeof raw.phaseName === 'string' && raw.phaseName.length > 0 ? raw.phaseName : '夜晚',
+        sceneName: typeof raw.sceneName === 'string' ? raw.sceneName : '',
+        sceneTint: typeof raw.sceneTint === 'string' && raw.sceneTint.startsWith('#') ? raw.sceneTint : '#2B3350',
+        phaseName: typeof raw.phaseName === 'string' ? raw.phaseName : '',
         focusing: raw.focusing === true,
-        hint: typeof raw.hint === 'string' && raw.hint.length > 0 ? raw.hint : '点按开始专注'
+        hint: typeof raw.hint === 'string' && raw.hint.length > 0 ? raw.hint : '点按开始'
       };
       return snapshot;
     } catch (e) {

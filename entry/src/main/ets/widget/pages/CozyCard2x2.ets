@@ -1,7 +1,7 @@
 const cardStorage2x2 = new LocalStorage();
 
 /**
- * 2×2「今日专注」卡片：今日分钟数 + 上次场景的一张小插画。
+ * 2×2「今日专注」卡片：当前场景色调渐变 + 今日分钟数 + 点按开始，不再固定放一张占位插画。
  * 点整张卡回到 App 并直接开始专注（menuCode = focusNow）。
  * 数据全部来自 FormBindingData 注入，卡片自己不读数据库、不起音频。
  */
@@ -11,23 +11,25 @@ struct CozyCard2x2 {
   @LocalStorageProp('hasToday') hasToday: boolean = false;
   @LocalStorageProp('todayMinutes') todayMinutes: number = 0;
   @LocalStorageProp('streakDays') streakDays: number = 0;
-  @LocalStorageProp('sceneName') sceneName: string = '雨夜书房';
-  @LocalStorageProp('phaseName') phaseName: string = '夜晚';
+  @LocalStorageProp('sceneName') sceneName: string = '';
+  @LocalStorageProp('sceneTint') sceneTint: string = '#2B3350';
+  @LocalStorageProp('phaseName') phaseName: string = '';
   @LocalStorageProp('focusing') focusing: boolean = false;
-  @LocalStorageProp('hint') hint: string = '点按开始专注';
+  @LocalStorageProp('hint') hint: string = '点按开始';
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      Image($r('app.media.card_scene'))
+      Column()
         .width('100%')
         .height('100%')
-        .objectFit(ImageFit.Cover)
+        .linearGradient({ angle: 135, colors: [[this.sceneTint, 0], ['#0B0E18', 1]] })
+      // 压帘沿用原来的暗色，白昼场景上白字也能读
       Column()
         .width('100%')
         .height('100%')
         .linearGradient({
           angle: 180,
-          colors: [['#33000000', 0], ['#660B0E18', 0.5], ['#E60B0E18', 1]]
+          colors: [['#990B0E18', 0], ['#CC0B0E18', 0.55], ['#F20B0E18', 1]]
         })
       Column({ space: 2 }) {
         Row() {
@@ -59,12 +61,14 @@ struct CozyCard2x2 {
 
         Blank()
 
-        Text(`${this.sceneName} · ${this.phaseName}`)
-          .fontSize(12)
-          .fontColor('#C9C3D8')
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
+        if (this.sceneName.length > 0) {
+          Text(this.phaseName.length > 0 ? `${this.sceneName} · ${this.phaseName}` : this.sceneName)
+            .fontSize(12)
+            .fontColor('#C9C3D8')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
         Text(this.focusing ? '专注中 · 点按回到计时' : this.hint)
           .fontSize(12)
           .fontWeight(FontWeight.Medium)
