@@ -23,7 +23,7 @@ export struct PermissionExplain {
             Image(this.icon)
               .width(28)
               .height(28)
-              .fillColor($r('app.color.accent_strong'))
+              .fillColor($r('app.color.accent_text'))
           }
           .width(60)
           .height(60)

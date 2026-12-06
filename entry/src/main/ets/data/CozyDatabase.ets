@@ -50,7 +50,26 @@ export class CozyDatabase {
         scene_id TEXT NOT NULL,
         completed INTEGER NOT NULL,
         started_at INTEGER NOT NULL,
-        ended_at INTEGER NOT NULL)`);
+        ended_at INTEGER NOT NULL,
+        note TEXT DEFAULT '',
+        todo_id TEXT DEFAULT '',
+        undistracted INTEGER DEFAULT 0)`);
+      // v1.1 平滑升级：为旧库安全补齐 note、todo_id 与 undistracted 列（已存在时忽略异常）
+      try {
+        await store.executeSql(`ALTER TABLE focus_session ADD COLUMN note TEXT DEFAULT ''`);
+      } catch (_e) {
+        // column already exists
+      }
+      try {
+        await store.executeSql(`ALTER TABLE focus_session ADD COLUMN todo_id TEXT DEFAULT ''`);
+      } catch (_e) {
+        // column already exists
+      }
+      try {
+        await store.executeSql('ALTER TABLE focus_session ADD COLUMN undistracted INTEGER DEFAULT 0');
+      } catch (_e) {
+        // column already exists
+      }
       await store.executeSql('CREATE INDEX IF NOT EXISTS idx_session_started ON focus_session (started_at)');
       this.store = store;
       hilog.info(0x0001, TAG, 'database ready');
@@ -72,9 +91,20 @@ export class CozyDatabase {
       'scene_id': session.sceneId,
       'completed': session.completed ? 1 : 0,
       'started_at': session.startedAt,
-      'ended_at': session.endedAt
+      'ended_at': session.endedAt,
+      'note': session.note ?? '',
+      'todo_id': session.todoId ?? '',
+      'undistracted': session.undistracted === true ? 1 : 0
     };
-    await this.store.insert('focus_session', row);
+    await this.store.insert('focus_session', row, relationalStore.ConflictResolution.ON_CONFLICT_REPLACE);
+  }
+
+  async updateSessionNote(id: string, note: string): Promise<void> {
+    if (!this.store || !id) {
+      return;
+    }
+    const args: relationalStore.ValueType[] = [note, id];
+    await this.store.executeSql('UPDATE focus_session SET note = ? WHERE id = ?', args);
   }
 
   async deleteSession(id: string): Promise<void> {
@@ -92,7 +122,7 @@ export class CozyDatabase {
     }
     const args: relationalStore.ValueType[] = [sinceMs];
     const rs: relationalStore.ResultSet = await this.store.querySql(
-      'SELECT id, tag, mode, planned_minutes, actual_seconds, scene_id, completed, started_at, ended_at '
+      'SELECT id, tag, mode, planned_minutes, actual_seconds, scene_id, completed, started_at, ended_at, note, todo_id, undistracted '
       + 'FROM focus_session WHERE started_at >= ? ORDER BY started_at ASC', args);
     const out: FocusSession[] = [];
     try {
@@ -112,7 +142,7 @@ export class CozyDatabase {
       return [];
     }
     const rs: relationalStore.ResultSet = await this.store.querySql(
-      'SELECT id, tag, mode, planned_minutes, actual_seconds, scene_id, completed, started_at, ended_at '
+      'SELECT id, tag, mode, planned_minutes, actual_seconds, scene_id, completed, started_at, ended_at, note, todo_id, undistracted '
       + 'FROM focus_session ORDER BY started_at ASC');
     const out: FocusSession[] = [];
     try {
@@ -156,13 +186,18 @@ export class CozyDatabase {
     if (!this.store) {
       return;
     }
-    // 覆盖恢复：逐条插入；主键相同的记录以备份为准
     for (let i = 0; i < sessions.length; i++) {
       await this.insertSession(sessions[i]);
     }
   }
 
   private static readRow(rs: relationalStore.ResultSet): FocusSession {
+    const noteIdx: number = rs.getColumnIndex('note');
+    const todoIdx: number = rs.getColumnIndex('todo_id');
+    const undisIdx: number = rs.getColumnIndex('undistracted');
+    const noteVal: string = noteIdx >= 0 && !rs.isColumnNull(noteIdx) ? rs.getString(noteIdx) : '';
+    const todoVal: string = todoIdx >= 0 && !rs.isColumnNull(todoIdx) ? rs.getString(todoIdx) : '';
+    const undisVal: boolean = undisIdx >= 0 && !rs.isColumnNull(undisIdx) ? rs.getLong(undisIdx) === 1 : false;
     return {
       id: rs.getString(rs.getColumnIndex('id')),
       tag: rs.getString(rs.getColumnIndex('tag')),
@@ -172,7 +207,10 @@ export class CozyDatabase {
       sceneId: rs.getString(rs.getColumnIndex('scene_id')),
       completed: rs.getLong(rs.getColumnIndex('completed')) === 1,
       startedAt: rs.getLong(rs.getColumnIndex('started_at')),
-      endedAt: rs.getLong(rs.getColumnIndex('ended_at'))
+      endedAt: rs.getLong(rs.getColumnIndex('ended_at')),
+      note: noteVal,
+      todoId: todoVal,
+      undistracted: undisVal
     };
   }
 }

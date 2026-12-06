@@ -249,7 +249,8 @@ class PadVoice {
 
 export class PadChord {
   private readonly voices: PadVoice[] = [];
-  private readonly lp: Svf;
+  private readonly lpL: Svf;
+  private readonly lpR: Svf;
   private readonly attCoef: number;
   private readonly relCoef: number;
   private readonly sampleRate: number;
@@ -262,8 +263,10 @@ export class PadChord {
     for (let i = 0; i < 4; i++) {
       this.voices.push(new PadVoice(sampleRate, i % 2 === 0 ? -0.35 : 0.35));
     }
-    this.lp = new Svf(sampleRate);
-    this.lp.set(820, 0.6);
+    this.lpL = new Svf(sampleRate);
+    this.lpR = new Svf(sampleRate);
+    this.lpL.set(820, 0.6);
+    this.lpR.set(820, 0.6);
     this.attCoef = 1 - Math.exp(-1 / (0.55 * sampleRate));
     this.relCoef = 1 - Math.exp(-1 / (0.7 * sampleRate));
   }
@@ -307,7 +310,7 @@ export class PadChord {
       l += s * (1 - v.pan) * 0.7071;
       r += s * (1 + v.pan) * 0.7071;
     }
-    this.outL = this.lp.lp(l) * this.level;
-    this.outR = this.lp.lp(r) * this.level;
+    this.outL = this.lpL.lp(l) * this.level;
+    this.outR = this.lpR.lp(r) * this.level;
   }
 }

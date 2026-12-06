@@ -1,4 +1,5 @@
 import { FocusMode } from '../data/Types';
+import { evaluateCompletedRound } from '../model/FocusStatsLogic';
 
 /** 计时器所处的阶段。 */
 export class TimerStage {
@@ -21,21 +22,28 @@ export class TimerResult {
   mode: string;
   tag: string;
   plannedMinutes: number;
+  round: number;
+  totalRounds: number;
+  longBreakSuggested: boolean;
 
-  constructor(kind: string, completed: boolean, seconds: number, mode: string, tag: string, plannedMinutes: number) {
+  constructor(kind: string, completed: boolean, seconds: number, mode: string, tag: string,
+    plannedMinutes: number, round: number = 1, totalRounds: number = 4, longBreakSuggested: boolean = false) {
     this.kind = kind;
     this.completed = completed;
     this.seconds = seconds;
     this.mode = mode;
     this.tag = tag;
     this.plannedMinutes = plannedMinutes;
+    this.round = round;
+    this.totalRounds = totalRounds;
+    this.longBreakSuggested = longBreakSuggested;
   }
 }
 
 const TICK_MS: number = 250;
 
 /**
- * 专注计时器：番茄钟与自由正计时。
+ * 专注计时器：支持多轮循环番茄钟（短休 + 满轮自动长休息）与自由正计时。
  *
  * 时间以「结束时刻的时间戳」为准而不是累加滴答：切后台、系统休眠、定时器被节流都不会让时间走慢；
  * 回到前台时只要刷新一次，剩余时间就是对的。界面每 250ms 刷新一次显示用的 remaining / elapsed。
@@ -50,10 +58,20 @@ export class FocusTimer {
   @Trace tag: string = '学习';
   /** 休息的剩余秒数 */
   @Trace breakRemaining: number = 0;
+  /** 本轮休息的总秒数（用于实况窗与进度计算） */
+  @Trace activeBreakTotalSeconds: number = 5 * 60;
   /** 本轮专注开始时的分钟数，完成卡用它写「又专注了 N 分钟」 */
   @Trace plannedMinutes: number = 25;
+  /** 当前所处番茄轮次（1..roundsPerCycle） */
+  @Trace currentRound: number = 1;
+  /** 每几轮触发一次长休息 */
+  @Trace roundsPerCycle: number = 4;
+  /** 当前/即将进入的休息是否为长休息 */
+  @Trace isLongBreak: boolean = false;
+
   focusMinutes: number = 25;
   breakMinutes: number = 5;
+  longBreakMinutes: number = 15;
   /** 一轮计时结束时回调（专注结束 / 休息结束 / 提前结束） */
   onFinish: ((result: TimerResult) => void) | null = null;
 
@@ -62,19 +80,25 @@ export class FocusTimer {
   /** 暂停前已经专注的秒数 */
   private accumulated: number = 0;
   private tickTimer: number = -1;
+  private pendingNextRound: number = 1;
 
   get isRunning(): boolean {
     return this.stage === TimerStage.FOCUSING || this.stage === TimerStage.BREAK;
   }
 
-  /** 暂停时记住的秒数，供恢复时续上。 */
   private pausedSeconds(): number {
     return this.accumulated;
   }
 
-  configure(focusMinutes: number, breakMinutes: number): void {
+  configure(focusMinutes: number, breakMinutes: number, roundsPerCycle: number = 4,
+    longBreakMinutes: number = 15): void {
     this.focusMinutes = focusMinutes;
     this.breakMinutes = breakMinutes;
+    this.roundsPerCycle = Math.max(2, Math.min(8, roundsPerCycle));
+    this.longBreakMinutes = Math.max(5, Math.min(60, longBreakMinutes));
+    if (this.currentRound > this.roundsPerCycle) {
+      this.currentRound = 1;
+    }
     if (this.stage === TimerStage.IDLE) {
       this.applyIdleDisplay();
     }
@@ -95,11 +119,21 @@ export class FocusTimer {
     this.applyIdleDisplay();
   }
 
+  resetCycle(): void {
+    this.currentRound = 1;
+    this.pendingNextRound = 1;
+    this.isLongBreak = false;
+  }
+
   /** 开始一轮专注。 */
   start(): void {
     if (this.stage !== TimerStage.IDLE && this.stage !== TimerStage.DONE) {
       return;
     }
+    if (this.stage === TimerStage.DONE) {
+      this.currentRound = this.pendingNextRound;
+    }
+    this.isLongBreak = false;
     this.stage = TimerStage.FOCUSING;
     this.accumulated = 0;
     this.startedAt = Date.now();
@@ -145,29 +179,43 @@ export class FocusTimer {
     const seconds: number = this.focusedSeconds();
     this.stopTicking();
     this.stage = TimerStage.IDLE;
+    this.isLongBreak = false;
     this.applyIdleDisplay();
     if (this.onFinish) {
-      this.onFinish(new TimerResult('focus', false, seconds, this.mode, this.tag, this.plannedMinutes));
+      this.onFinish(new TimerResult('focus', false, seconds, this.mode, this.tag,
+        this.plannedMinutes, this.currentRound, this.roundsPerCycle, false));
     }
   }
 
-  /** 专注结束后开始休息。 */
+  /** 专注结束后开始休息（满轮时自动走长休息时长）。 */
   startBreak(): void {
     if (this.stage !== TimerStage.DONE && this.stage !== TimerStage.FOCUSING) {
       return;
     }
-    this.breakRemaining = this.breakMinutes * 60;
+    const mins: number = this.isLongBreak ? this.longBreakMinutes : this.breakMinutes;
+    this.activeBreakTotalSeconds = mins * 60;
+    this.breakRemaining = this.activeBreakTotalSeconds;
     this.endAt = Date.now() + this.breakRemaining * 1000;
     this.stage = TimerStage.BREAK;
     this.startTicking();
   }
 
-  /** 跳过休息，回到空闲。 */
+  /** 跳过休息，推进到下一轮并回到空闲。 */
   skipBreak(): void {
     if (this.stage !== TimerStage.BREAK && this.stage !== TimerStage.BREAK_PAUSED) {
       return;
     }
     this.stopTicking();
+    this.currentRound = this.pendingNextRound;
+    this.isLongBreak = false;
+    this.stage = TimerStage.IDLE;
+    this.applyIdleDisplay();
+  }
+
+  /** 不休息直接准备下一轮（完成卡「继续专注」调用）。 */
+  advanceAfterDone(): void {
+    this.currentRound = this.pendingNextRound;
+    this.isLongBreak = false;
     this.stage = TimerStage.IDLE;
     this.applyIdleDisplay();
   }
@@ -197,6 +245,11 @@ export class FocusTimer {
     }
     const total: number = this.focusMinutes * 60;
     return total > 0 ? Math.max(0, Math.min(1, 1 - this.remaining / total)) : 0;
+  }
+
+  /** 下一次休息的分钟数（供完成卡按钮文案展示）。 */
+  get nextBreakMinutes(): number {
+    return this.isLongBreak ? this.longBreakMinutes : this.breakMinutes;
   }
 
   private startTicking(): void {
@@ -231,13 +284,17 @@ export class FocusTimer {
     } else if (this.stage === TimerStage.BREAK) {
       this.breakRemaining = Math.max(0, Math.ceil((this.endAt - Date.now()) / 1000));
       if (Date.now() >= this.endAt) {
+        const finishedLong: boolean = this.isLongBreak;
+        const breakSec: number = this.activeBreakTotalSeconds;
         this.breakRemaining = 0;
         this.stopTicking();
+        this.currentRound = this.pendingNextRound;
+        this.isLongBreak = false;
         this.stage = TimerStage.IDLE;
         this.applyIdleDisplay();
         if (this.onFinish) {
-          this.onFinish(new TimerResult('break', true, this.breakMinutes * 60, this.mode, this.tag,
-            this.plannedMinutes));
+          this.onFinish(new TimerResult('break', true, breakSec, this.mode, this.tag,
+            this.plannedMinutes, this.currentRound, this.roundsPerCycle, finishedLong));
         }
       }
     }
@@ -246,9 +303,19 @@ export class FocusTimer {
   private finishFocus(completed: boolean): void {
     this.stopTicking();
     this.stage = TimerStage.DONE;
+    const finishedRound: number = this.currentRound;
+    if (completed && this.mode === 'pomodoro') {
+      const adv = evaluateCompletedRound(this.currentRound, this.roundsPerCycle,
+        this.breakMinutes, this.longBreakMinutes);
+      this.isLongBreak = adv.isLongBreak;
+      this.pendingNextRound = adv.nextRound;
+    } else {
+      this.isLongBreak = false;
+      this.pendingNextRound = this.currentRound;
+    }
     if (this.onFinish) {
       this.onFinish(new TimerResult('focus', completed, this.accumulated, this.mode, this.tag,
-        this.plannedMinutes));
+        this.plannedMinutes, finishedRound, this.roundsPerCycle, this.isLongBreak));
     }
   }
 }

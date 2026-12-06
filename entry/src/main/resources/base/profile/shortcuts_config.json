@@ -1,0 +1,52 @@
+{
+  "shortcuts": [
+    {
+      "shortcutId": "focusNow",
+      "label": "$string:shortcut_focus_now",
+      "icon": "$media:foreground",
+      "visible": true,
+      "wants": [
+        {
+          "bundleName": "tech.zhongbei.cozyspace",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "menuCode": "focusNow"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "openTodo",
+      "label": "$string:shortcut_open_todo",
+      "icon": "$media:foreground",
+      "visible": true,
+      "wants": [
+        {
+          "bundleName": "tech.zhongbei.cozyspace",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "menuCode": "openTodo"
+          }
+        }
+      ]
+    },
+    {
+      "shortcutId": "openStats",
+      "label": "$string:shortcut_open_stats",
+      "icon": "$media:foreground",
+      "visible": true,
+      "wants": [
+        {
+          "bundleName": "tech.zhongbei.cozyspace",
+          "moduleName": "entry",
+          "abilityName": "EntryAbility",
+          "parameters": {
+            "menuCode": "openStats"
+          }
+        }
+      ]
+    }
+  ]
+}

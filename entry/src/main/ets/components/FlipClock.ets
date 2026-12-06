@@ -1,5 +1,6 @@
 import { AppStore } from '../services/AppStore';
 import { TimerStage } from '../services/FocusTimer';
+import { TodoItem } from '../data/Types';
 import { formatClock } from '../common/Format';
 import { Glass } from '../common/CozyUi';
 
@@ -9,7 +10,7 @@ function padClock(n: number): string {
 
 /**
  * 极简大时钟 / 翻转屏保：全屏深色，超大 HH:MM，分钟切换时数字上滑替换。
- * 同时显示本次专注剩余，任意点击退出；计时本身不受影响。
+ * 同时展示本次专注剩余、当前轮次与关联待办；任意点击退出。
  */
 @ComponentV2
 export struct FlipClock {
@@ -58,7 +59,6 @@ export struct FlipClock {
     this.flipTo(minute);
   }
 
-  /** 旧数字上滑淡出 → 换数字 → 从下方滑回。 */
   private flipTo(minute: string): void {
     if (this.swapTimer >= 0) {
       clearTimeout(this.swapTimer);
@@ -82,18 +82,20 @@ export struct FlipClock {
   private remainingLine(): string {
     const stage: string = this.store.timer.stage;
     if (stage === TimerStage.IDLE || stage === TimerStage.DONE) {
-      return '尚未开始';
+      return '尚未开始专注';
     }
     if (stage === TimerStage.BREAK || stage === TimerStage.BREAK_PAUSED) {
-      return `休息剩余 ${formatClock(this.store.timer.breakRemaining)}`;
+      const label: string = this.store.timer.isLongBreak ? '长休息剩余' : '休息剩余';
+      return `${label} ${formatClock(this.store.timer.breakRemaining)}`;
     }
     if (this.store.timer.mode === 'countup') {
       return `已专注 ${formatClock(this.store.timer.elapsed)}`;
     }
+    const roundPrefix: string = `第 ${this.store.timer.currentRound}/${this.store.roundsPerCycle} 轮 · `;
     if (stage === TimerStage.PAUSED) {
-      return `已暂停 · 剩余 ${formatClock(this.store.timer.remaining)}`;
+      return `${roundPrefix}已暂停 · 剩余 ${formatClock(this.store.timer.remaining)}`;
     }
-    return `本次剩余 ${formatClock(this.store.timer.remaining)}`;
+    return `${roundPrefix}本次剩余 ${formatClock(this.store.timer.remaining)}`;
   }
 
   private clockSize(): number {
@@ -104,6 +106,22 @@ export struct FlipClock {
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column({ space: 14 }) {
+        if (this.store.activeTodo()) {
+          Row({ space: 6 }) {
+            Text(`当前待办 · ${(this.store.activeTodo() as TodoItem).title}`)
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#FFFFFF')
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .constraintSize({ maxWidth: '80%' })
+          .padding({ left: 14, right: 14, top: 6, bottom: 6 })
+          .borderRadius(16)
+          .backgroundColor('#99262042')
+          .border({ width: 1, color: 'rgba(255,255,255,0.18)' })
+        }
+
         Row() {
           Text(this.hourText)
             .fontSize(this.clockSize())
@@ -127,6 +145,7 @@ export struct FlipClock {
           .opacity(this.minuteOpacity)
         }
         .alignItems(VerticalAlign.Center)
+        .translate({ x: this.store.burnShift })
 
         Text(this.remainingText)
           .fontSize(16)

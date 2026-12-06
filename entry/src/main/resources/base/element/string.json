@@ -23,6 +23,30 @@
     {
       "name": "widget_2x2_desc",
       "value": "今日专注时长与上次场景，点一下直接开始"
+    },
+    {
+      "name": "widget_2x4_name",
+      "value": "自习桌台"
+    },
+    {
+      "name": "widget_2x4_desc",
+      "value": "今日专注、连续陪伴与待办事项，一键开始专注或查看待办"
+    },
+    {
+      "name": "EntryBackupAbility_desc",
+      "value": "治愈空间系统备份与换机恢复"
+    },
+    {
+      "name": "shortcut_focus_now",
+      "value": "开始专注"
+    },
+    {
+      "name": "shortcut_open_todo",
+      "value": "今日待办"
+    },
+    {
+      "name": "shortcut_open_stats",
+      "value": "专注统计"
     }
   ]
 }

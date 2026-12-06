@@ -369,8 +369,9 @@ export class K {
 
   // ------------------------------------------------------------ 摆件
 
-  /** 小橘猫：awake 时睁眼坐着，否则蜷着打盹。原点在猫身落地点，scale=1 时身长约 200。 */
-  static cat(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, awake: boolean): void {
+  /** 小橘猫：awake 时睁眼坐着，否则蜷着打盹。drawTail=false 时把尾巴交给动效层轻轻摆动。 */
+  static cat(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number, awake: boolean,
+    drawTail: boolean = true): void {
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(scale, scale);
@@ -379,9 +380,11 @@ export class K {
     const cream: string = '#FFE2BF';
     if (awake) {
       // 坐姿：竖起的身体 + 正面的脸
+      if (drawTail) {
+        K.stroke(ctx, [44, -6, 74, -14, 80, -44], dark, 15);
+      }
       K.ellipse(ctx, 0, -48, 52, 50, 0, fur);
       K.ellipse(ctx, 0, -36, 30, 34, 0, cream);
-      K.stroke(ctx, [44, -6, 74, -14, 80, -44], dark, 15);
       K.circle(ctx, 0, -108, 40, fur);
       K.poly(ctx, [-34, -124, -30, -158, -8, -136], fur);
       K.poly(ctx, [34, -124, 30, -158, 8, -136], fur);
@@ -394,7 +397,9 @@ export class K {
       K.stroke(ctx, [8, -92, 16, -88], '#3A2A22', 2);
     } else {
       // 尾巴绕到身前
-      K.stroke(ctx, [-58, -8, -96, -14, -104, -46], dark, 17);
+      if (drawTail) {
+        K.stroke(ctx, [-58, -8, -96, -14, -104, -46], dark, 17);
+      }
       K.ellipse(ctx, 0, -46, 88, 46, 0, fur);
       K.ellipse(ctx, 8, -24, 60, 22, 0, cream);
       K.stroke(ctx, [-40, -82, -28, -62], dark, 8);
@@ -406,8 +411,10 @@ export class K {
       K.poly(ctx, [40, -90, 43, -106, 53, -94], '#F1B6A0');
       K.poly(ctx, [71, -98, 82, -110, 85, -90], '#F1B6A0');
       K.ellipse(ctx, 76, -50, 20, 13, 0, cream);
-      K.stroke(ctx, [46, -68, 56, -68], '#3A2A22', 3.5);
-      K.stroke(ctx, [72, -68, 82, -68], '#3A2A22', 3.5);
+      K.circle(ctx, 51, -68, 4.2, '#3A2A22');
+      K.circle(ctx, 77, -68, 4.2, '#3A2A22');
+      K.circle(ctx, 52.4, -69.4, 1.3, '#FFFDF8');
+      K.circle(ctx, 78.4, -69.4, 1.3, '#FFFDF8');
       K.poly(ctx, [62, -58, 70, -58, 66, -53], '#E8898C');
     }
     ctx.restore();

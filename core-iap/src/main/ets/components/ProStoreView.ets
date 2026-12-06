@@ -1,4 +1,3 @@
-import { ProBadge } from 'core-shell';
 import { IapProductDisplay } from '../IapService';
 
 export interface ProBenefit {
@@ -8,8 +7,8 @@ export interface ProBenefit {
 }
 
 /**
- * Pro 购买页的统一模板（设计规范 §4.2）：
- * 顶部插画区（各 App 自带）→ 标题 → 权益列表 → 免费 / Pro 对比（可折叠）→ 主按钮 → 恢复购买 → 脚注。
+ * Pro 购买页的统一模板：
+ * 顶部插画区（各 App 自带）→ 标题 → 权益列表 → 主按钮 → 恢复购买。
  * 本组件只负责展示与回调，不直接碰支付接口。
  */
 @ComponentV2
@@ -19,15 +18,17 @@ export struct ProStoreView {
   @Param benefits: ProBenefit[] = [];
   @Param comparison: string[] = [];
   @Param product: IapProductDisplay | undefined = undefined;
-  /** 价格是否真的来自应用市场；未同步时主按钮不展示售价 */
+  /** 价格是否真的来自应用市场；未同步时主按钮禁用且不展示占位价 */
   @Param priceKnown: boolean = false;
   @Param isPro: boolean = false;
   @Param busy: boolean = false;
   @Param iapSupported: boolean = true;
   @Param statusMsg: string = '';
+  @Param queryError: string = '';
   @BuilderParam hero: () => void = this.emptyHero;
   @Event onBuy: () => void = () => {};
   @Event onRestore: () => void = () => {};
+  @Event onRetry: () => void = () => {};
 
   @Local comparisonOpen: boolean = false;
 
@@ -46,6 +47,10 @@ export struct ProStoreView {
     return price ? `${price} 立即解锁` : '立即解锁';
   }
 
+  private get canBuy(): boolean {
+    return !this.busy && !this.isPro && this.iapSupported;
+  }
+
   @Builder
   benefitRow(benefit: ProBenefit) {
     Row({ space: 12 }) {
@@ -53,7 +58,7 @@ export struct ProStoreView {
         Image(benefit.icon)
           .width(24)
           .height(24)
-          .fillColor($r('app.color.accent_strong'))
+          .fillColor($r('app.color.accent_text'))
       }
       .width(44)
       .height(44)
@@ -66,6 +71,12 @@ export struct ProStoreView {
           .fontSize(15)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.ink_primary'))
+        if (benefit.desc.length > 0) {
+          Text(benefit.desc)
+            .fontSize(12)
+            .lineHeight(18)
+            .fontColor($r('app.color.ink_secondary'))
+        }
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
@@ -114,6 +125,7 @@ export struct ProStoreView {
               .fontColor($r('app.color.accent_text'))
           }
           .width('100%')
+          .constraintSize({ minHeight: 44 })
           .onClick(() => {
             this.comparisonOpen = !this.comparisonOpen;
           })
@@ -134,11 +146,35 @@ export struct ProStoreView {
         .alignItems(HorizontalAlign.Start)
       }
 
+      if (!this.isPro && this.iapSupported && !this.priceKnown && this.queryError.length > 0) {
+        Row({ space: 10 }) {
+          Text(this.queryError)
+            .fontSize(13)
+            .lineHeight(20)
+            .fontColor($r('app.color.ink_primary'))
+            .layoutWeight(1)
+          Button('重试')
+            .height(44)
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.accent_text'))
+            .backgroundColor($r('app.color.bg_card'))
+            .border({ width: 1, color: $r('app.color.field_border') })
+            .borderRadius(12)
+            .enabled(!this.busy)
+            .onClick(() => this.onRetry())
+        }
+        .width('100%')
+        .padding(12)
+        .borderRadius(14)
+        .backgroundColor($r('app.color.accent_soft'))
+      }
+
       if (this.statusMsg) {
         Text(this.statusMsg)
           .fontSize(13)
           .lineHeight(20)
-          .fontColor($r('app.color.ink_secondary'))
+          .fontColor($r('app.color.ink_primary'))
           .padding(12)
           .width('100%')
           .borderRadius(12)
@@ -153,9 +189,9 @@ export struct ProStoreView {
         .fontColor(Color.White)
         .backgroundColor(this.isPro ? $r('app.color.pro_gold') : $r('app.color.accent_strong'))
         .borderRadius(16)
-        .enabled(!this.busy && !this.isPro && this.iapSupported)
-        .opacity(this.iapSupported || this.isPro ? 1 : 0.45)
-        .accessibilityText(this.iapSupported || this.isPro ? this.buyLabel() : '暂不可用')
+        .enabled(this.canBuy)
+        .opacity(this.canBuy || this.isPro ? 1 : 0.45)
+        .accessibilityText(this.canBuy || this.isPro ? this.buyLabel() : '暂不可用')
         .onClick(() => this.onBuy())
 
       if (!this.isPro && this.iapSupported) {
@@ -166,7 +202,7 @@ export struct ProStoreView {
           .fontColor($r('app.color.ink_primary'))
           .backgroundColor(Color.Transparent)
           .borderRadius(14)
-          .border({ width: 1, color: $r('app.color.line') })
+          .border({ width: 1, color: $r('app.color.field_border') })
           .enabled(!this.busy)
           .onClick(() => this.onRestore())
       }

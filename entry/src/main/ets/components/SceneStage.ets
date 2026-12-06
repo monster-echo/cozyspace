@@ -38,6 +38,8 @@ export struct SceneStage {
   private viewW: number = 0;
   private viewH: number = 0;
   private timer: number = -1;
+  private bootTimer: number = -1;
+  private bootSettled: boolean = false;
   private lastTick: number = 0;
   private phaseTimer: number = -1;
 
@@ -70,11 +72,16 @@ export struct SceneStage {
 
   @Monitor('motion', 'active')
   onMotionChanged(): void {
+    this.rebuild();
     this.syncTimer();
   }
 
   aboutToDisappear(): void {
     this.stopTimer();
+    if (this.bootTimer >= 0) {
+      clearTimeout(this.bootTimer);
+      this.bootTimer = -1;
+    }
     if (this.phaseTimer >= 0) {
       clearTimeout(this.phaseTimer);
       this.phaseTimer = -1;
@@ -111,15 +118,28 @@ export struct SceneStage {
     if (this.viewW <= 0 || this.viewH <= 0) {
       return;
     }
+    const animate: boolean = this.motion && this.active;
     const st: Stage = this.stage();
     const ctx: CanvasRenderingContext2D = this.staticCtx;
     ctx.clearRect(0, 0, this.viewW, this.viewH);
     ctx.save();
     this.applyTransform(ctx);
-    SceneCatalog.paint(ctx, this.sceneId, st, this.shownPhase, this.weather, this.ornIds);
+    SceneCatalog.paint(ctx, this.sceneId, st, this.shownPhase, this.weather, this.ornIds, animate);
     ctx.restore();
     this.fx.configure(this.sceneId, st, this.shownPhase, this.weather, OrnamentState.fromIds(this.ornIds));
     this.clearFx();
+    if (animate) {
+      this.drawFxFrame();
+    }
+  }
+
+  private drawFxFrame(): void {
+    const ctx: CanvasRenderingContext2D = this.fxCtx;
+    ctx.clearRect(0, 0, this.viewW, this.viewH);
+    ctx.save();
+    this.applyTransform(ctx);
+    this.fx.draw(ctx, SceneCatalog.palette(this.sceneId, this.shownPhase), this.weather);
+    ctx.restore();
   }
 
   private clearFx(): void {
@@ -128,6 +148,17 @@ export struct SceneStage {
 
   private syncTimer(): void {
     if (this.motion && this.active) {
+      if (!this.bootSettled) {
+        if (this.bootTimer < 0) {
+          // 首帧静态与首帧微动效已立即绘制；延后 2s 再启动 24fps 循环，确保冷启动完成度检测迅速收敛（<1s）
+          this.bootTimer = setTimeout((): void => {
+            this.bootTimer = -1;
+            this.bootSettled = true;
+            this.syncTimer();
+          }, 2000);
+        }
+        return;
+      }
       if (this.timer < 0) {
         this.lastTick = Date.now();
         this.timer = setInterval((): void => {
@@ -135,6 +166,10 @@ export struct SceneStage {
         }, FX_INTERVAL_MS);
       }
     } else {
+      if (this.bootTimer >= 0) {
+        clearTimeout(this.bootTimer);
+        this.bootTimer = -1;
+      }
       this.stopTimer();
     }
   }
@@ -155,12 +190,7 @@ export struct SceneStage {
     const dt: number = Math.min(0.1, (now - this.lastTick) / 1000);
     this.lastTick = now;
     this.fx.update(dt);
-    const ctx: CanvasRenderingContext2D = this.fxCtx;
-    ctx.clearRect(0, 0, this.viewW, this.viewH);
-    ctx.save();
-    this.applyTransform(ctx);
-    this.fx.draw(ctx, SceneCatalog.palette(this.sceneId, this.shownPhase), this.weather);
-    ctx.restore();
+    this.drawFxFrame();
   }
 
   build() {

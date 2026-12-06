@@ -48,7 +48,7 @@ export struct SceneTile {
             .fontColor(Color.White)
             .padding({ left: 6, right: 6, top: 1, bottom: 1 })
             .borderRadius(6)
-            .backgroundColor('#B07E1E')
+            .backgroundColor($r('app.color.pro_gold'))
         } else {
           Text('免费')
             .fontSize(12)
@@ -58,16 +58,24 @@ export struct SceneTile {
       .width('100%')
       .padding({ left: 12, right: 12, bottom: 10 })
       if (this.locked) {
-        Column({ space: 4 }) {
-          IconGlyph({ name: $r('sys.symbol.lock'), glyphSize: 24, color: '#F5F2FB' })
-          Text('点按预览 15 秒')
-            .fontSize(12)
-            .fontColor('#E6E1F2')
+        Column() {
+          Row({ space: 6 }) {
+            IconGlyph({ name: $r('sys.symbol.lock'), glyphSize: 18, color: '#F5F2FB' })
+            Text('点按预览 15 秒')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#F5F2FB')
+          }
+          .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+          .borderRadius(16)
+          .backgroundColor('#E010131F')
+          .border({ width: 1, color: 'rgba(255,255,255,0.16)' })
         }
         .width('100%')
         .height('100%')
         .justifyContent(FlexAlign.Center)
-        .backgroundColor('rgba(10,12,22,0.38)')
+        .alignItems(HorizontalAlign.Center)
+        .backgroundColor('rgba(10,12,22,0.28)')
         .accessibilityLevel('no')
       }
     }
@@ -123,10 +131,7 @@ export struct OrnamentTile {
   }
 
   private statusColor(): ResourceColor {
-    if (this.store.isPlaced(this.ornament.id)) {
-      return $r('app.color.accent_text');
-    }
-    if (this.store.ornamentOwned(this.ornament.id)) {
+    if (this.store.isPlaced(this.ornament.id) || this.store.ornamentOwned(this.ornament.id)) {
       return $r('app.color.accent_text');
     }
     return this.store.starBalance >= this.ornament.cost ? $r('app.color.accent_text') : $r('app.color.ink_secondary');
@@ -145,12 +150,13 @@ export struct OrnamentTile {
   build() {
     Column({ space: 6 }) {
       Column() {
-        IconGlyph({ name: this.icon(), glyphSize: 26, color: $r('app.color.accent_strong') })
+        IconGlyph({ name: this.icon(), glyphSize: 26, color: $r('app.color.accent_text') })
       }
       .width(48)
       .height(48)
       .borderRadius(24)
       .backgroundColor($r('app.color.accent_soft'))
+      .justifyContent(FlexAlign.Center)
       Text(this.ornament.name)
         .fontSize(13)
         .fontWeight(FontWeight.Medium)
@@ -168,7 +174,7 @@ export struct OrnamentTile {
             .fontColor(Color.White)
             .padding({ left: 5, right: 5, top: 0, bottom: 0 })
             .borderRadius(5)
-            .backgroundColor('#9A6A12')
+            .backgroundColor($r('app.color.pro_gold'))
         }
       }
       .height(18)
@@ -243,12 +249,12 @@ export struct SceneSheet {
             .fontColor($r('app.color.ink_secondary'))
             .layoutWeight(1)
           Button('解锁 Pro')
-            .height(34)
+            .height(44)
             .fontSize(13)
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
             .backgroundColor($r('app.color.pro_gold'))
-            .borderRadius(17)
+            .borderRadius(22)
             .onClick((): void => this.store.openSheet(SheetKind.PRO))
         }
         .width('100%')
@@ -288,10 +294,11 @@ export struct SceneSheet {
             .fontColor(Color.White)
             .padding({ left: 6, right: 6, top: 1, bottom: 1 })
             .borderRadius(6)
-            .backgroundColor('#B07E1E')
+            .backgroundColor($r('app.color.pro_gold'))
         }
       }
       .width('100%')
+      .constraintSize({ minHeight: 48 })
       .padding({ left: 16, right: 16, top: 4 })
       .onClick((): void => {
         if (!this.store.isPro) {

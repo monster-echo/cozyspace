@@ -1,17 +1,16 @@
 import { common } from '@kit.AbilityKit';
 import { IapProductDisplay, IapService, ProBenefit, ProLicense, ProStoreView } from 'core-iap';
-import { AppTopBar, PageShell, ToastQueue } from 'core-shell';
+import { AppTopBar, PageShell, ToastHost, ToastQueue } from 'core-shell';
 import { PRO_PRODUCT, AppStore } from '../services/AppStore';
 import { SceneStage } from '../components/SceneStage';
 
 /**
  * P8 Pro 购买页：插画 → 标题 → 权益 → 主按钮 → 恢复购买。
- * 只换顶部插画与文案；支付走 core-iap，成功后把「是否解锁 + 商品 ID」落到本机。
+ * 进入页面时静默检查已购订单；查询失败时提供重试，账号已拥有时自动走恢复。
  */
 @ComponentV2
 export struct ProPage {
   @Param store: AppStore = AppStore.getInstance();
-  /** 从导航栈带入的参数，由首页在 onReady 时同步过来。 */
   @Param restoreOnOpen: boolean = false;
   @Local product: IapProductDisplay = {
     productId: PRO_PRODUCT.productId,
@@ -21,71 +20,94 @@ export struct ProPage {
     description: PRO_PRODUCT.description
   };
   @Local priceKnown: boolean = false;
+  @Local queryError: string = '';
   @Local busy: boolean = false;
   @Local statusMsg: string = '';
   @Local iapSupported: boolean = IapService.isSupported();
-  private restoreStarted: boolean = false;
+  private silentChecked: boolean = false;
 
   aboutToAppear(): void {
     if (!this.iapSupported) {
       return;
     }
+    this.loadCatalog();
+    if (!this.store.isPro && !this.silentChecked) {
+      this.silentChecked = true;
+      this.restore(!this.restoreOnOpen).catch((): void => {
+        this.busy = false;
+      });
+    }
+  }
+
+  @Monitor('restoreOnOpen')
+  onRestoreParam(): void {
+    if (this.restoreOnOpen && this.iapSupported && !this.store.isPro && !this.busy) {
+      this.restore(false).catch((): void => {
+        this.busy = false;
+      });
+    }
+  }
+
+  private loadCatalog(): void {
+    if (!this.iapSupported) {
+      return;
+    }
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.queryError = '';
     IapService.queryProducts(ctx, [PRO_PRODUCT]).then((catalog) => {
       if (catalog.items.length > 0) {
         this.product = catalog.items[0];
       }
       this.priceKnown = catalog.fromStore;
+      this.queryError = catalog.fromStore ? '' : (catalog.error ?? '商品信息暂不可用，请稍后重试');
       this.store.proPriceText = catalog.fromStore && catalog.items.length > 0 ? catalog.items[0].priceText : '';
     }).catch((): void => {
-    });
-    this.maybeRestore();
-  }
-
-  /** 首页 onReady 可能晚于 aboutToAppear，所以两处都尝试，只执行一次。 */
-  @Monitor('restoreOnOpen')
-  onRestoreParam(): void {
-    this.maybeRestore();
-  }
-
-  private maybeRestore(): void {
-    if (!this.restoreOnOpen || this.restoreStarted) {
-      return;
-    }
-    this.restoreStarted = true;
-    this.restore().catch((): void => {
+      this.priceKnown = false;
+      this.queryError = '商品信息加载失败，请重试';
     });
   }
 
   private async buy(): Promise<void> {
-    if (this.busy || this.store.isPro) {
+    if (this.busy || this.store.isPro || !this.iapSupported) {
       return;
     }
     this.busy = true;
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const res = await IapService.purchase(ctx, this.product);
     this.busy = false;
-    this.statusMsg = res.message;
     if (res.success) {
+      this.statusMsg = res.message;
       ProLicense.grant(this.store.prefs, res.productId || PRO_PRODUCT.productId);
       this.store.refreshPro();
       ToastQueue.show('Pro 已解锁，全部场景与声音都打开了');
+      return;
     }
+    if (res.alreadyOwned) {
+      await this.restore(false);
+      return;
+    }
+    this.statusMsg = res.message;
   }
 
-  private async restore(): Promise<void> {
+  private async restore(silent: boolean = false): Promise<void> {
     if (this.busy) {
       return;
     }
-    this.busy = true;
+    if (!silent) {
+      this.busy = true;
+    }
     const ctx: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const res = await IapService.restorePurchases(ctx, [PRO_PRODUCT]);
-    this.busy = false;
-    this.statusMsg = res.message;
+    if (!silent) {
+      this.busy = false;
+    }
     if (res.success) {
+      this.statusMsg = res.message;
       ProLicense.grant(this.store.prefs, res.productId || PRO_PRODUCT.productId);
       this.store.refreshPro();
       ToastQueue.show('已恢复 Pro 权益');
+    } else if (!silent) {
+      this.statusMsg = res.message;
     }
   }
 
@@ -113,14 +135,12 @@ export struct ProPage {
       },
       {
         icon: $r('app.media.ic_shell_music'),
-        title: '不限量保存混音预设',
-        desc: '为看书、写作、睡前各留一组，一键切换'
+        title: '不限量保存空间配方',
+        desc: '同时记住混音与当前场景氛围，一键切换'
       }
     ];
     return list;
   }
-
-
 
   @Builder
   hero() {
@@ -159,48 +179,59 @@ export struct ProPage {
   }
 
   build() {
-    Column() {
-      AppTopBar({
-        title: '解锁 Pro',
-        onBack: (): void => {
-          this.store.pathStack.pop();
-        }
-      })
-      PageShell({ maxWidth: 640 }) {
-        Scroll() {
-          ProStoreView({
-            title: this.store.isPro ? 'Pro 已解锁' : '解锁治愈空间 Pro',
-            subtitle: '一次买断 · 永久使用',
-            benefits: this.benefits(),
-            product: this.product,
-            priceKnown: this.priceKnown,
-            isPro: this.store.isPro,
-            busy: this.busy,
-            iapSupported: this.iapSupported,
-            statusMsg: this.statusMsg,
-            onBuy: (): void => {
-              this.buy().catch((): void => {
-                this.busy = false;
-              });
-            },
-            onRestore: (): void => {
-              this.restore().catch((): void => {
-                this.busy = false;
-              });
-            }
-          }) {
-            this.hero()
+    Stack() {
+      Column() {
+        AppTopBar({
+          title: '解锁 Pro',
+          onBack: (): void => {
+            this.store.pathStack.pop();
           }
+        })
+        PageShell({ maxWidth: 640 }) {
+          Scroll() {
+            ProStoreView({
+              title: this.store.isPro ? 'Pro 已解锁' : '解锁治愈空间 Pro',
+              subtitle: '一次买断 · 永久使用',
+              benefits: this.benefits(),
+              product: this.product,
+              priceKnown: this.priceKnown,
+              queryError: this.queryError,
+              isPro: this.store.isPro,
+              busy: this.busy,
+              iapSupported: this.iapSupported,
+              statusMsg: this.statusMsg,
+              onBuy: (): void => {
+                this.buy().catch((): void => {
+                  this.busy = false;
+                });
+              },
+              onRestore: (): void => {
+                this.restore(false).catch((): void => {
+                  this.busy = false;
+                });
+              },
+              onRetry: (): void => {
+                this.loadCatalog();
+              }
+            }) {
+              this.hero()
+            }
+          }
+          .width('100%')
+          .height('100%')
+          .align(Alignment.TopStart)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
         }
-        .width('100%')
-        .height('100%')
-        .align(Alignment.TopStart)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
       }
+      .width('100%')
+      .height('100%')
+      .padding({ top: this.store.topInsetVp, bottom: this.store.bottomInsetVp })
+      .backgroundColor($r('app.color.bg_primary'))
+
+      ToastHost()
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.bg_primary'))
   }
 }

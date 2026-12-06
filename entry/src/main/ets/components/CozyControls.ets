@@ -49,10 +49,10 @@ export struct BackButton {
         .height(16)
         .fillColor(this.dark ? '#F5F2FB' : $r('app.color.ink_primary'))
     }
-    .width(40)
-    .height(40)
+    .width(44)
+    .height(44)
     .backgroundColor(this.dark ? 'rgba(18,20,28,0.72)' : $r('app.color.bg_card'))
-    .borderRadius(20)
+    .borderRadius(22)
     .accessibilityText('返回')
     .onClick((): void => this.onTap())
   }
@@ -119,7 +119,7 @@ export struct BarRow {
       Text(this.label)
         .fontSize(14)
         .fontColor($r('app.color.ink_primary'))
-        .constraintSize({ minWidth: 48, maxWidth: 96 })
+        .constraintSize({ minWidth: 48, maxWidth: 110 })
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
       Stack({ alignContent: Alignment.Start }) {
@@ -128,11 +128,12 @@ export struct BarRow {
           .height(10)
           .borderRadius(5)
           .backgroundColor($r('app.color.line'))
+          .border({ width: 1, color: $r('app.color.field_border') })
         Row()
           .height(10)
           .borderRadius(5)
           .width(`${Math.max(3, Math.round(Math.max(0, Math.min(1, this.ratio)) * 100))}%`)
-          .backgroundColor($r('app.color.accent'))
+          .backgroundColor($r('app.color.bar_fill'))
       }
       .layoutWeight(1)
       .height(10)

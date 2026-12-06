@@ -482,6 +482,129 @@ class Flicker {
   }
 }
 
+/** 小橘猫陪伴微动效：每 4~6 秒自然眨眼一次、胸腹柔和呼吸起伏、尾尖轻摆（省电/减弱动态时由 SceneStage 停表）。 */
+class CatCompanion {
+  private x: number;
+  private y: number;
+  private scale: number;
+  private awake: boolean;
+  private nextBlink: number = 4.5;
+  private blinkTimer: number = 0;
+  private static readonly BLINK_SEC: number = 0.22;
+
+  constructor(x: number, y: number, scale: number, awake: boolean) {
+    this.x = x;
+    this.y = y;
+    this.scale = scale;
+    this.awake = awake;
+    this.nextBlink = rand(4.0, 5.8);
+  }
+
+  update(dt: number): void {
+    if (this.blinkTimer > 0) {
+      this.blinkTimer = Math.max(0, this.blinkTimer - dt);
+      return;
+    }
+    this.nextBlink -= dt;
+    if (this.nextBlink <= 0) {
+      this.blinkTimer = CatCompanion.BLINK_SEC;
+      this.nextBlink = rand(4.0, 6.0);
+    }
+  }
+
+  draw(ctx: CanvasRenderingContext2D, time: number): void {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.scale(this.scale, this.scale);
+
+    const fur: string = '#F2A85E';
+    const dark: string = '#D9823A';
+    const cream: string = '#FFE2BF';
+    const breath: number = 0.5 + 0.5 * Math.sin(time * 1.48);
+    const swayX: number = Math.sin(time * 1.32) * 10.5;
+    const swayY: number = Math.cos(time * 2.64) * 3.2;
+    const blinking: boolean = this.blinkTimer > 0.04 && this.blinkTimer < CatCompanion.BLINK_SEC - 0.03;
+
+    if (this.awake) {
+      // 坐姿：尾尖轻摆 + 胸脯呼吸 + 眨眼
+      ctx.strokeStyle = dark;
+      ctx.lineWidth = 15;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(44, -6);
+      ctx.quadraticCurveTo(73 + swayX * 0.35, -14, 80 + swayX, -45 + swayY);
+      ctx.stroke();
+
+      K.ellipse(ctx, 0, -48 - breath * 1.8, 52 + breath * 1.2, 50 + breath * 1.6, 0, fur);
+      K.ellipse(ctx, 0, -36 - breath * 1.4, 30 + breath * 1.1, 34 + breath * 1.3, 0, cream);
+      // 覆盖头部下半与眼周，保证眨眼切换干净无残影
+      K.circle(ctx, 0, -108 - breath * 0.8, 40, fur);
+      if (blinking) {
+        K.stroke(ctx, [-20, -112 - breath * 0.8, -10, -112 - breath * 0.8], '#3A2A22', 3.2);
+        K.stroke(ctx, [10, -112 - breath * 0.8, 20, -112 - breath * 0.8], '#3A2A22', 3.2);
+      } else {
+        K.circle(ctx, -15, -112 - breath * 0.8, 4.5, '#3A2A22');
+        K.circle(ctx, 15, -112 - breath * 0.8, 4.5, '#3A2A22');
+        K.circle(ctx, -13.6, -113.4 - breath * 0.8, 1.3, '#FFFDF8');
+        K.circle(ctx, 16.4, -113.4 - breath * 0.8, 1.3, '#FFFDF8');
+      }
+      K.poly(ctx, [-5, -98 - breath * 0.8, 5, -98 - breath * 0.8, 0, -92 - breath * 0.8], '#E8898C');
+      K.stroke(ctx, [-8, -92 - breath * 0.8, -16, -88 - breath * 0.8], '#3A2A22', 2);
+      K.stroke(ctx, [8, -92 - breath * 0.8, 16, -88 - breath * 0.8], '#3A2A22', 2);
+    } else {
+      // 蜷卧姿：尾尖轻摆 + 背腹呼吸起伏 + 自然眨眼
+      ctx.strokeStyle = dark;
+      ctx.lineWidth = 17;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-58, -8);
+      ctx.quadraticCurveTo(-95 + swayX * 0.35, -14, -104 + swayX, -46 + swayY);
+      ctx.stroke();
+
+      const lift: number = breath * 2.4;
+      K.ellipse(ctx, 0, -46 - lift * 0.5, 88 + breath * 1.2, 46 + lift * 0.6, 0, fur);
+      K.ellipse(ctx, 8, -24 - lift * 0.3, 60 + breath * 1.0, 22 + lift * 0.5, 0, cream);
+      K.stroke(ctx, [-40, -82 - lift * 0.8, -28, -62 - lift * 0.5], dark, 8);
+      K.stroke(ctx, [-8, -90 - lift * 0.8, 2, -66 - lift * 0.5], dark, 8);
+      K.stroke(ctx, [26, -84 - lift * 0.8, 34, -64 - lift * 0.5], dark, 8);
+
+      const headY: number = -62 - lift * 0.35;
+      K.circle(ctx, 62, headY, 37, fur);
+      K.ellipse(ctx, 76, headY + 12, 20, 13, 0, cream);
+      if (blinking) {
+        K.stroke(ctx, [46, headY - 6, 56, headY - 6], '#3A2A22', 3.4);
+        K.stroke(ctx, [72, headY - 6, 82, headY - 6], '#3A2A22', 3.4);
+      } else {
+        K.circle(ctx, 51, headY - 6, 4.2, '#3A2A22');
+        K.circle(ctx, 77, headY - 6, 4.2, '#3A2A22');
+        K.circle(ctx, 52.4, headY - 7.4, 1.3, '#FFFDF8');
+        K.circle(ctx, 78.4, headY - 7.4, 1.3, '#FFFDF8');
+      }
+      K.poly(ctx, [62, headY + 4, 70, headY + 4, 66, headY + 9], '#E8898C');
+    }
+    ctx.restore();
+  }
+}
+
+function catAnchorFor(sceneId: string): CatCompanion {
+  if (sceneId === 'cafe') {
+    return new CatCompanion(560, 1392, 0.86, false);
+  }
+  if (sceneId === 'seaside') {
+    return new CatCompanion(200, 1040, 0.68, false);
+  }
+  if (sceneId === 'train') {
+    return new CatCompanion(200, 1010, 0.84, false);
+  }
+  if (sceneId === 'sakura') {
+    return new CatCompanion(812, 1296, 0.8, false);
+  }
+  if (sceneId === 'snow') {
+    return new CatCompanion(546, 1014, 0.72, true);
+  }
+  return new CatCompanion(540, 1272, 0.86, false);
+}
+
 /** 串灯的闪烁：沿下垂的线等距取点。 */
 class Twinkle {
   private x1: number;
@@ -595,6 +718,7 @@ export class SceneFx {
   private steam: Steam | null = null;
   private flicker: Flicker | null = null;
   private twinkle: Twinkle | null = null;
+  private cat: CatCompanion | null = null;
   private winX: number = 0;
   private winY: number = 0;
   private winW: number = 0;
@@ -614,6 +738,7 @@ export class SceneFx {
     this.steam = null;
     this.flicker = null;
     this.twinkle = null;
+    this.cat = null;
     const a: Anchors = anchorsFor(sceneId);
     this.winX = a.winX;
     this.winY = a.winY;
@@ -674,6 +799,9 @@ export class SceneFx {
       const run: number[] = lightRun(sceneId, st);
       this.twinkle = new Twinkle(run[0], run[1], run[2], run[3], run[4], run[5]);
     }
+    if (orn.cat || sceneId === 'study') {
+      this.cat = catAnchorFor(sceneId);
+    }
   }
 
   update(dt: number): void {
@@ -701,6 +829,9 @@ export class SceneFx {
     }
     if (this.walkers) {
       this.walkers.update(dt);
+    }
+    if (this.cat) {
+      this.cat.update(dt);
     }
   }
 
@@ -748,7 +879,10 @@ export class SceneFx {
     if (this.smoke) {
       this.smoke.draw(ctx);
     }
-    // 摆件的动效
+    // 摆件与猫咪陪伴动效
+    if (this.cat) {
+      this.cat.draw(ctx, t);
+    }
     if (this.steam) {
       this.steam.draw(ctx, t);
     }

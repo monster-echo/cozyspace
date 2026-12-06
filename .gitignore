@@ -38,3 +38,7 @@ audio-lab/out/
 
 # 场景画稿输入（采购素材放这里，不进包）
 assets/scenes-in/
+
+# 本地单测与对比度审计临时产物
+audit/
+.test-out/

@@ -22,6 +22,8 @@ export interface IapProductDisplay extends IapProduct {
 export interface IapCatalog {
   items: IapProductDisplay[];
   fromStore: boolean;
+  /** 商店查询失败时给用户看的可操作提示；空串表示正常或设备不支持 */
+  error?: string;
 }
 
 export interface IapActionResult {
@@ -29,6 +31,8 @@ export interface IapActionResult {
   /** 命中的商品 ID；失败为空串 */
   productId: string;
   message: string;
+  /** 账号已拥有该买断商品（1001860051），调用方可自动走恢复流程 */
+  alreadyOwned?: boolean;
 }
 
 /** 接口返回的原始订单数据：新 API 只有 jwsPurchaseOrder，旧 API 是扁平 JSON。 */
@@ -98,7 +102,7 @@ export class IapService {
     });
     if (!IapService.isSupported()) {
       hilog.info(0x0001, TAG, 'queryProducts skipped: IAP unsupported on this device');
-      return { items: fallback, fromStore: false };
+      return { items: fallback, fromStore: false, error: '' };
     }
     try {
       const param: iap.QueryProductsParameter = {
@@ -108,7 +112,7 @@ export class IapService {
       const products = await iap.queryProducts(context, param);
       if (!products || products.length === 0) {
         hilog.warn(0x0001, TAG, 'queryProducts returned empty list');
-        return { items: fallback, fromStore: false };
+        return { items: fallback, fromStore: false, error: '商品信息暂不可用，请稍后重试' };
       }
       const items: IapProductDisplay[] = fallback.map((defItem: IapProductDisplay): IapProductDisplay => {
         const matched = products.find((p: iap.Product) => p.id === defItem.productId);
@@ -128,10 +132,15 @@ export class IapService {
       // 任一商品没查到，其价格仍是本地占位值，整体按「未同步」处理，避免展示假价格。
       const fromStore = catalog.every(
         (item: IapProduct) => products.some((p: iap.Product) => p.id === item.productId));
-      return { items: items, fromStore: fromStore };
+      return {
+        items: items,
+        fromStore: fromStore,
+        error: fromStore ? '' : '商品信息暂不可用，请稍后重试'
+      };
     } catch (e) {
+      const msg = IapService.friendlyError(e);
       hilog.warn(0x0001, TAG, 'queryProducts failed: %{public}s', IapService.errText(e));
-      return { items: fallback, fromStore: false };
+      return { items: fallback, fromStore: false, error: msg };
     }
   }
 
@@ -170,9 +179,15 @@ export class IapService {
         message: `已解锁「${product.title}」`
       };
     } catch (e) {
+      const code: number | undefined = (e as BusinessError)?.code;
       hilog.error(0x0001, TAG, 'purchase failed product=%{public}s err=%{public}s',
         product.productId, IapService.errText(e));
-      return { success: false, productId: '', message: `支付未完成：${IapService.friendlyError(e)}` };
+      return {
+        success: false,
+        productId: '',
+        message: `支付未完成：${IapService.friendlyError(e)}`,
+        alreadyOwned: code === 1001860051
+      };
     }
   }
 
@@ -188,13 +203,14 @@ export class IapService {
       let bestProduct = '';
       /** 账号下确实有已支付的买断订单，但都不是本 App 配置的商品。 */
       let sawPaidOrder = false;
+      let lastToken = '';
       for (let page = 1; page <= MAX_QUERY_PAGES; page++) {
         const param: iap.QueryPurchasesParameter = {
           productType: iap.ProductType.NONCONSUMABLE,
           queryType: iap.PurchaseQueryType.ALL
         };
-        if (page > 1) {
-          param.continuationToken = IapService.lastToken;
+        if (page > 1 && lastToken) {
+          param.continuationToken = lastToken;
         }
         const res = await iap.queryPurchases(context, param);
         const list: string[] = res.purchaseDataList || [];
@@ -212,12 +228,11 @@ export class IapService {
             bestProduct = order.productId;
           }
         }
-        IapService.lastToken = res.continuationToken || '';
-        if (!IapService.lastToken) {
+        lastToken = res.continuationToken || '';
+        if (!lastToken) {
           break;
         }
       }
-      IapService.lastToken = '';
       if (!bestProduct) {
         return {
           success: false,
@@ -228,13 +243,10 @@ export class IapService {
       hilog.info(0x0001, TAG, 'restore ok product=%{public}s', bestProduct);
       return { success: true, productId: bestProduct, message: '已恢复买断权益' };
     } catch (e) {
-      IapService.lastToken = '';
       hilog.warn(0x0001, TAG, 'restore failed: %{public}s', IapService.errText(e));
       return { success: false, productId: '', message: IapService.friendlyError(e) };
     }
   }
-
-  private static lastToken: string = '';
 
   private static parsePayload(raw: string): object | null {
     if (!raw) {
@@ -319,10 +331,14 @@ export class IapService {
   private static friendlyError(e: Object): string {
     const code: number | undefined = (e as BusinessError)?.code;
     switch (code) {
+      case 401:
+        return '支付参数错误，请更新应用后重试';
       case 801:
         return UNSUPPORTED_MSG;
       case 1001860000:
         return '已取消支付';
+      case 1001860001:
+        return '支付服务异常，请稍后重试';
       case 1001860002:
         return '应用未授权，请通过华为应用市场安装后重试';
       case 1001860003:
@@ -335,8 +351,16 @@ export class IapService {
         return '当前地区暂未上架该商品';
       case 1001860050:
         return '请先登录华为账号';
+      case 1001860051:
+        return '当前华为账号已拥有该商品，请点「恢复购买」';
       case 1001860054:
         return '当前账号所在国家或地区不支持应用内购买';
+      case 1001860056:
+        return '当前华为账号暂不可购买，请稍后重试';
+      case 1001860059:
+        return '优惠信息已失效，请稍后重试';
+      case 1001860060:
+        return '支付签名校验失败，请更新应用后重试';
       default:
         break;
     }

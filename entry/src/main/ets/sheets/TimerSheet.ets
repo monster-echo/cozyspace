@@ -1,14 +1,15 @@
 import { AppStore } from '../services/AppStore';
 import { TimerStage } from '../services/FocusTimer';
-import { ToastQueue, SectionTitle, SettingsGroup, SettingsRow } from 'core-shell';
-import { ChoiceChip } from 'core-shell';
+import { Limits } from '../data/Types';
+import { DAILY_GOAL_CHOICES, LONG_BREAK_CHOICES, ROUND_CHOICES } from '../model/FocusStatsLogic';
+import { ToastQueue, SectionTitle, SettingsGroup, SettingsRow, ChoiceChip } from 'core-shell';
 import { SegmentBar } from '../components/CozyControls';
 import { LengthMetrics } from '@kit.ArkUI';
 
 const FOCUS_CHOICES: number[] = [15, 25, 45, 60];
 const BREAK_CHOICES: number[] = [3, 5, 10, 15];
 
-/** P2 计时器面板：番茄钟 / 正计时、时长、标签、三个开关。专注进行中只能看，不能改模式。 */
+/** P2 计时器面板：番茄钟 / 正计时、专注与短休时长、多轮循环长休息、标签与专注开关。 */
 @ComponentV2
 export struct TimerSheet {
   @Param store: AppStore = AppStore.getInstance();
@@ -34,16 +35,36 @@ export struct TimerSheet {
     }
   }
 
-  private removeCustom(tag: string): void {
-    if (this.store.timer.tag === tag) {
-      this.store.setTag('学习');
+  private pickRounds(rounds: number): void {
+    this.store.setRoundsPerCycle(rounds);
+  }
+
+  private pickLongBreak(minutes: number): void {
+    this.store.setLongBreakMinutes(minutes);
+  }
+
+  private addTag(): void {
+    const trimmed: string = this.newTag.trim();
+    if (trimmed.length === 0) {
+      ToastQueue.show('请先输入标签名称');
+      return;
     }
-    this.store.removeCustomTag(tag);
+    if (this.store.allTags.indexOf(trimmed) >= 0) {
+      this.store.setTag(trimmed);
+      this.newTag = '';
+      return;
+    }
+    if (this.store.allTags.length >= Limits.MAX_ALL_TAGS) {
+      ToastQueue.show('自定义标签已达上限');
+      return;
+    }
+    this.store.addCustomTag(trimmed);
+    this.store.setTag(trimmed);
+    this.newTag = '';
   }
 
   build() {
     Column({ space: 10 }) {
-      // 模式
       SectionTitle({ text: '模式', inset: 16 })
       SegmentBar({
         options: ['番茄钟', '自由正计时'],
@@ -56,8 +77,8 @@ export struct TimerSheet {
           this.store.timer.setMode(index === 0 ? 'pomodoro' : 'countup');
         }
       })
-      .width('100%')
-      .padding({ left: 16, right: 16 })
+        .width('100%')
+        .padding({ left: 16, right: 16 })
 
       if (this.store.timer.mode === 'pomodoro') {
         SectionTitle({ text: '专注时长（分钟）', inset: 16 })
@@ -68,7 +89,7 @@ export struct TimerSheet {
               selected: this.store.focusMinutes === minutes,
               onSelect: (): void => this.pickFocus(minutes)
             })
-          }, (minutes: number): string => `${minutes}`)
+          }, (minutes: number): string => `f_${minutes}`)
         }
         .width('100%')
         .padding({ left: 16, right: 16 })
@@ -77,7 +98,7 @@ export struct TimerSheet {
           Slider({ value: this.store.focusMinutes, min: 10, max: 120, step: 5, style: SliderStyle.InSet })
             .layoutWeight(1)
             .selectedColor($r('app.color.accent_strong'))
-            .trackColor($r('app.color.line'))
+            .trackColor($r('app.color.field_border'))
             .accessibilityText('自定义专注时长')
             .onChange((value: number): void => {
               if (this.editable && value !== this.store.focusMinutes) {
@@ -93,7 +114,7 @@ export struct TimerSheet {
         .width('100%')
         .padding({ left: 16, right: 16 })
 
-        SectionTitle({ text: '休息时长（分钟）', inset: 16 })
+        SectionTitle({ text: '短休息时长（分钟）', inset: 16 })
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
           ForEach(BREAK_CHOICES, (minutes: number) => {
             ChoiceChip({
@@ -101,7 +122,54 @@ export struct TimerSheet {
               selected: this.store.breakMinutes === minutes,
               onSelect: (): void => this.pickBreak(minutes)
             })
-          }, (minutes: number): string => `${minutes}`)
+          }, (minutes: number): string => `b_${minutes}`)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+
+        Row() {
+          Text(`番茄循环 · 当前第 ${this.store.timer.currentRound}/${this.store.roundsPerCycle} 轮`)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.ink_secondary'))
+          Blank()
+          if (this.store.timer.currentRound > 1 && this.editable) {
+            Text('重置轮次')
+              .fontSize(13)
+              .fontColor($r('app.color.accent_text'))
+              .height(44)
+              .padding({ left: 8, right: 8 })
+              .onClick((): void => {
+                this.store.timer.resetCycle();
+                ToastQueue.show('已重置为第 1 轮');
+              })
+          }
+        }
+        .width('100%')
+        .constraintSize({ minHeight: 40 })
+        .padding({ left: 16, right: 12, top: 8 })
+
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          ForEach(ROUND_CHOICES, (rounds: number) => {
+            ChoiceChip({
+              label: `${rounds} 轮一长休`,
+              selected: this.store.roundsPerCycle === rounds,
+              onSelect: (): void => this.pickRounds(rounds)
+            })
+          }, (rounds: number): string => `r_${rounds}`)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+
+        SectionTitle({ text: '长休息时长（分钟）', inset: 16 })
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          ForEach(LONG_BREAK_CHOICES, (minutes: number) => {
+            ChoiceChip({
+              label: `${minutes} 分`,
+              selected: this.store.longBreakMinutes === minutes,
+              onSelect: (): void => this.pickLongBreak(minutes)
+            })
+          }, (minutes: number): string => `lb_${minutes}`)
         }
         .width('100%')
         .padding({ left: 16, right: 16 })
@@ -112,25 +180,34 @@ export struct TimerSheet {
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
         ForEach(this.store.allTags, (tag: string) => {
           if (this.store.customTags.indexOf(tag) >= 0) {
-            // 自定义标签：胶囊右侧带一个关闭图标，点图标删除
-            Row({ space: 4 }) {
+            Row({ space: 2 }) {
               Text(tag)
                 .fontSize(14)
                 .fontWeight(FontWeight.Medium)
                 .fontColor(this.store.timer.tag === tag ? Color.White : $r('app.color.ink_primary'))
-              Image($r('app.media.ic_shell_close'))
-                .width(16)
-                .height(16)
-                .fillColor(this.store.timer.tag === tag ? Color.White : $r('app.color.ink_secondary'))
-                .accessibilityText(`删除自定义标签 ${tag}`)
-                .onClick((): void => this.removeCustom(tag))
+                .padding({ left: 14, right: 4 })
+                .height(44)
+                .onClick((): void => this.store.setTag(tag))
+              Button({ type: ButtonType.Circle }) {
+                Image($r('app.media.ic_shell_close'))
+                  .width(14)
+                  .height(14)
+                  .fillColor(this.store.timer.tag === tag ? Color.White : $r('app.color.ink_secondary'))
+              }
+              .width(36)
+              .height(36)
+              .backgroundColor(Color.Transparent)
+              .accessibilityText(`删除自定义标签 ${tag}`)
+              .onClick((): void => this.store.requestDeleteCustomTag(tag))
             }
-            .height(36)
-            .padding({ left: 14, right: 10 })
-            .borderRadius(18)
+            .height(44)
+            .padding({ right: 4 })
+            .borderRadius(22)
             .backgroundColor(this.store.timer.tag === tag ? $r('app.color.accent_strong') : $r('app.color.bg_card'))
-            .border({ width: 1, color: this.store.timer.tag === tag ? $r('app.color.accent_strong') : $r('app.color.line') })
-            .onClick((): void => this.store.setTag(tag))
+            .border({
+              width: 1,
+              color: this.store.timer.tag === tag ? $r('app.color.accent_strong') : $r('app.color.field_border')
+            })
           } else {
             ChoiceChip({
               label: tag,
@@ -148,12 +225,17 @@ export struct TimerSheet {
           .layoutWeight(1)
           .height(44)
           .fontSize(15)
+          .fontColor($r('app.color.ink_primary'))
+          .placeholderColor($r('app.color.ink_secondary'))
+          .caretColor($r('app.color.accent_text'))
           .borderRadius(14)
           .backgroundColor($r('app.color.bg_card'))
-          .border({ width: 1, color: $r('app.color.line') })
+          .border({ width: 1, color: $r('app.color.field_border') })
+          .enterKeyType(EnterKeyType.Done)
           .onChange((value: string): void => {
             this.newTag = value;
           })
+          .onSubmit((): void => this.addTag())
         Button('添加')
           .height(44)
           .fontSize(15)
@@ -161,18 +243,37 @@ export struct TimerSheet {
           .fontColor(Color.White)
           .backgroundColor($r('app.color.accent_strong'))
           .borderRadius(14)
-          .enabled(this.newTag.trim().length > 0 && this.store.allTags.length < 8)
-          .onClick((): void => {
-            this.store.addCustomTag(this.newTag);
-            this.newTag = '';
+          .enabled(this.newTag.trim().length > 0 && this.store.allTags.length < Limits.MAX_ALL_TAGS)
+          .onClick((): void => this.addTag())
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16 })
+
+      // 每日专注目标
+      SectionTitle({ text: '每日专注目标（分钟）', inset: 16 })
+      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+        ForEach(DAILY_GOAL_CHOICES, (minutes: number) => {
+          ChoiceChip({
+            label: `${minutes} 分`,
+            selected: this.store.dailyGoalMinutes === minutes,
+            onSelect: (): void => this.store.setDailyGoalMinutes(minutes)
           })
+        }, (minutes: number): string => `dg_${minutes}`)
       }
       .width('100%')
       .padding({ left: 16, right: 16 })
 
       // 开关
-      SectionTitle({ text: '专注时', inset: 16 })
+      SectionTitle({ text: '专注与休息设置', inset: 16 })
       SettingsGroup() {
+        SettingsRow({
+          title: '深度沉浸防分心',
+          subtitle: '专注切后台时温和提醒；零切出完成番茄钟额外 +2 星光',
+          showToggle: true,
+          toggleOn: this.store.deepFocusMode,
+          isLast: false,
+          onToggle: (on: boolean): void => this.store.setDeepFocusMode(on)
+        })
         SettingsRow({
           title: '屏幕常亮',
           subtitle: '专注时不自动锁屏，适合架在支架上当桌面摆件',
@@ -191,11 +292,19 @@ export struct TimerSheet {
         })
         SettingsRow({
           title: '自动进入休息',
-          subtitle: `番茄钟结束后直接开始 ${this.store.breakMinutes} 分钟休息`,
+          subtitle: `每轮结束后直接开始休息，满 ${this.store.roundsPerCycle} 轮自动进入 ${this.store.longBreakMinutes} 分钟长休息`,
           showToggle: true,
           toggleOn: this.store.autoBreak,
           isLast: false,
           onToggle: (on: boolean): void => this.store.setAutoBreak(on)
+        })
+        SettingsRow({
+          title: '休息时暂停氛围音',
+          subtitle: '进入短休息或长休息时静音，开始下一轮自动恢复',
+          showToggle: true,
+          toggleOn: this.store.pauseAudioOnBreak,
+          isLast: false,
+          onToggle: (on: boolean): void => this.store.setPauseAudioOnBreak(on)
         })
         SettingsRow({
           title: '大时钟',

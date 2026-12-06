@@ -35,6 +35,7 @@ export struct ConfirmDialog {
             .fontSize(15)
             .fontColor($r('app.color.ink_primary'))
             .backgroundColor($r('app.color.bg_primary'))
+            .border({ width: 1, color: $r('app.color.field_border') })
             .borderRadius(14)
             .onClick(() => this.onCancel())
           Button(this.confirmLabel)
@@ -43,7 +44,7 @@ export struct ConfirmDialog {
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
-            .backgroundColor(this.danger ? $r('app.color.danger') : $r('app.color.accent_strong'))
+            .backgroundColor(this.danger ? $r('app.color.danger_solid') : $r('app.color.accent_strong'))
             .borderRadius(14)
             .onClick(() => this.onConfirm())
         }

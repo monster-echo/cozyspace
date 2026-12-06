@@ -121,23 +121,23 @@ export class SceneCatalog {
 
   /** 把场景的静态层完整画一遍。ctx 已处于设计坐标。 */
   static paint(ctx: CanvasRenderingContext2D, sceneId: string, st: Stage, phase: Phase, weather: Weather,
-    ornIds: string[]): void {
+    ornIds: string[], animateCat: boolean = false): void {
     const orn: OrnamentState = OrnamentState.fromIds(ornIds);
     // 画布底色先铺一层墙 / 天空的暗色，防止延伸区域漏出透明
     const pal: Pal = SceneCatalog.palette(sceneId, phase);
     K.rect(ctx, st.left, st.top, st.width, 1400 - st.top, K.css(pal.skyBottom));
     if (sceneId === 'cafe') {
-      IndoorScenes.cafe(ctx, st, pal, phase, weather, orn);
+      IndoorScenes.cafe(ctx, st, pal, phase, weather, orn, animateCat);
     } else if (sceneId === 'train') {
-      IndoorScenes.train(ctx, st, pal, phase, weather, orn);
+      IndoorScenes.train(ctx, st, pal, phase, weather, orn, animateCat);
     } else if (sceneId === 'seaside') {
-      OutdoorScenes.seaside(ctx, st, pal, phase, weather, orn);
+      OutdoorScenes.seaside(ctx, st, pal, phase, weather, orn, animateCat);
     } else if (sceneId === 'sakura') {
-      OutdoorScenes.sakura(ctx, st, pal, phase, weather, orn);
+      OutdoorScenes.sakura(ctx, st, pal, phase, weather, orn, animateCat);
     } else if (sceneId === 'snow') {
-      OutdoorScenes.snow(ctx, st, pal, phase, weather, orn);
+      OutdoorScenes.snow(ctx, st, pal, phase, weather, orn, animateCat);
     } else {
-      IndoorScenes.study(ctx, st, pal, phase, weather, orn);
+      IndoorScenes.study(ctx, st, pal, phase, weather, orn, animateCat);
     }
   }
 }

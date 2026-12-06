@@ -10,11 +10,43 @@ import { Dates, Ids, PrefsStore } from 'core-storage';
 import { IapProduct, ProLicense } from 'core-iap';
 import { CozyDatabase, TagMinutes } from '../data/CozyDatabase';
 import { BackupBundle, BackupCodec, BackupSettings } from '../data/BackupCodec';
-import { BUILTIN_TAGS, FocusSession, Limits, MixPreset, MotionMode, TodoItem } from '../data/Types';
+import {
+  BUILTIN_TAGS,
+  FocusSession,
+  Limits,
+  MAX_ACTIVE_TODOS,
+  MixPreset,
+  MotionMode,
+  TodoItem,
+  TodoPriority
+} from '../data/Types';
+import {
+  clampTargetPomodoros,
+  countUndoneTodos,
+  creditTodoFocus,
+  filterTodos,
+  mergeTodoLists,
+  normalizePriority,
+  parseTodoList
+} from '../model/TodoLogic';
+import {
+  SpaceRecipePayload,
+  calcSessionBonusStars,
+  calcTotalStarsEarned,
+  decodeSpaceRecipe,
+  encodeSpaceRecipe,
+  isMixMatchingPreset,
+  normalizeDailyGoalMinutes,
+  normalizeLongBreakMinutes,
+  normalizeRoundsPerCycle,
+  sessionsToCsv,
+  sessionsToMarkdown
+} from '../model/FocusStatsLogic';
 import { TimerResult, TimerStage, FocusTimer } from './FocusTimer';
 import { FocusLiveView, LiveFocusState } from './FocusLiveView';
 import { FocusNotification } from './FocusNotification';
 import { CardSnapshot, CozyCard } from './CozyCard';
+import { SyncStoreHost, WebDavSync } from './WebDavSync';
 import { formatClock } from '../common/Format';
 import { SceneCatalog } from '../scenes/SceneCatalog';
 import { OrnamentDef, Phase, SceneDef, Weather } from '../scenes/SceneTypes';
@@ -38,17 +70,22 @@ class Key {
   static readonly FOCUS_MIN: string = 'focus_minutes';
   static readonly BREAK_MIN: string = 'break_minutes';
   static readonly AUTO_BREAK: string = 'auto_break';
+  static readonly ROUNDS_PER_CYCLE: string = 'rounds_per_cycle';
+  static readonly LONG_BREAK_MIN: string = 'long_break_minutes';
+  static readonly PAUSE_AUDIO_BREAK: string = 'pause_audio_on_break';
+  static readonly DAILY_GOAL_MIN: string = 'daily_goal_minutes';
+  static readonly DEEP_FOCUS: string = 'deep_focus_mode';
   static readonly KEEP_ON: string = 'keep_screen_on';
   static readonly CHIME: string = 'chime_on';
   static readonly MOTION: string = 'motion_mode';
   static readonly TAGS: string = 'custom_tags';
   static readonly THEME: string = 'theme_mode';
   static readonly TODOS: string = 'todos';
+  static readonly ACTIVE_TODO: string = 'active_todo_id';
   static readonly AUTO_PHASE: string = 'auto_phase';
 }
 
-/** 二级页面的路由。 */
-/** 二级页面的路由名：首页的 navDestination 按它分发（NavPathStack，不再用 router 页面栈）。 */
+/** 二级页面的路由名：首页的 navDestination 按它分发（NavPathStack）。 */
 export class Page {
   static readonly STATS: string = 'stats';
   static readonly TODO: string = 'todo';
@@ -67,8 +104,25 @@ export class SheetKind {
   static readonly PRO: string = 'pro';
 }
 
-/** Pro 买断商品：商品 ID 要在 AGC 配好后对上。 */
-/** 统计页「最近专注」最多展示多少条。 */
+/** 首页与半屏面板共用的确认框动作类型。 */
+export class ConfirmActionKind {
+  static readonly NONE: string = '';
+  static readonly STOP_FOCUS: string = 'stopFocus';
+  static readonly RESTART_FOCUS: string = 'restartFocus';
+  static readonly DELETE_PRESET: string = 'deletePreset';
+  static readonly DELETE_TAG: string = 'deleteTag';
+}
+
+export class RecipeImportOutcome {
+  ok: boolean;
+  message: string;
+
+  constructor(ok: boolean, message: string) {
+    this.ok = ok;
+    this.message = message;
+  }
+}
+
 const RECENT_LIMIT: number = 12;
 
 export const PRO_PRODUCT: IapProduct = {
@@ -85,19 +139,18 @@ function builtInPresets(): MixPreset[] {
       ambient: [{ id: 'rain_window', gain: 0.7 }] },
     { id: 'builtin_cafe_study', name: '咖啡自习', builtIn: true, lofiId: '', lofiGain: 0,
       ambient: [{ id: 'cafe', gain: 0.65 }, { id: 'pages', gain: 0.35 }, { id: 'keyboard', gain: 0.3 }] },
-    { id: 'builtin_fireplace', name: '深夜壁炉', builtIn: true, lofiId: 'lofi_warm_milk', lofiGain: 0.4,
+    { id: 'builtin_fireplace', name: '深夜壁炉', builtIn: true, lofiId: 'lofi_bookstore', lofiGain: 0.45,
       ambient: [{ id: 'fireplace', gain: 0.7 }] }
   ];
 }
 
 /**
- * 全局状态仓库：场景、混音、计时、待办、星光、偏好、Pro 都在这里，界面只读它、调它。
+ * 全局状态仓库：场景、混音、计时、待办、星光、偏好、Pro 与同步都在这里。
  *
  * 持久化分两处：专注记录在 SQLite（CozyDatabase），其余轻量状态在 Preferences。
- * 偏好字段各自落各自的键，改一个不会牵动别的。
  */
 @ObservedV2
-export class AppStore {
+export class AppStore implements SyncStoreHost {
   private static instance: AppStore | null = null;
 
   static getInstance(): AppStore {
@@ -112,7 +165,6 @@ export class AppStore {
   readonly db: CozyDatabase = new CozyDatabase();
   readonly timer: FocusTimer = new FocusTimer();
   readonly liveView: FocusLiveView = new FocusLiveView();
-  /** 二级页面的导航栈（统计 / 设置 / Pro / 法务） */
   readonly pathStack: NavPathStack = new NavPathStack();
   private context: common.Context | null = null;
   private mainWindow: window.Window | null = null;
@@ -124,8 +176,10 @@ export class AppStore {
   private systemReducedMotion: boolean = false;
   private scenePreviewTimer: number = -1;
   private sceneBackup: string[] = [];
-  /** 桌面卡片点进来时要执行的动作（focusNow），等数据就绪后消费 */
   private pendingAction: string = '';
+  private audioPausedForBreak: boolean = false;
+  private sessionDeepFocusActive: boolean = false;
+  private sessionWasDistracted: boolean = false;
 
   @Trace ready: boolean = false;
   @Trace privacyAccepted: boolean = false;
@@ -134,7 +188,6 @@ export class AppStore {
   @Trace sceneId: string = 'study';
   @Trace phase: Phase = 'night';
   @Trace weather: Weather = 'rain';
-  /** 场景时段跟随本机时间（Pro） */
   @Trace autoPhase: boolean = false;
   @Trace owned: string[] = [];
   @Trace placed: string[] = [];
@@ -146,13 +199,17 @@ export class AppStore {
   @Trace lofiId: string = '';
   @Trace lofiGain: number = 0;
   @Trace customPresets: MixPreset[] = [];
-  /** 正在 15 秒试听某个 Pro 声音 */
   @Trace previewing: string = '';
 
-  // ---- 偏好
+  // ---- 偏好与循环设置
   @Trace focusMinutes: number = 25;
   @Trace breakMinutes: number = 5;
   @Trace autoBreak: boolean = false;
+  @Trace roundsPerCycle: number = 4;
+  @Trace longBreakMinutes: number = 15;
+  @Trace pauseAudioOnBreak: boolean = false;
+  @Trace dailyGoalMinutes: number = 60;
+  @Trace deepFocusMode: boolean = false;
   @Trace keepScreenOn: boolean = true;
   @Trace chimeOn: boolean = true;
   @Trace motionMode: MotionMode = 'system';
@@ -161,35 +218,43 @@ export class AppStore {
 
   // ---- Pro
   @Trace isPro: boolean = false;
-  /** 商店同步到的价格；空串表示还没拿到，UI 不显示本地兜底价 */
   @Trace proPriceText: string = '';
 
-  // ---- 待办
+  // ---- 待办与专注关联
   @Trace todos: TodoItem[] = [];
+  @Trace activeTodoId: string = '';
+  @Trace lastSessionId: string = '';
+  @Trace lastSessionTodoId: string = '';
+  @Trace lastSessionBonusStars: number = 0;
+  @Trace completionNote: string = '';
 
-  // ---- 统计
+  // ---- 统计与历史记录
   @Trace todaySeconds: number = 0;
   @Trace totalFocusSeconds: number = 0;
   @Trace streakDays: number = 0;
-  /** 周一到周日的专注分钟数 */
   @Trace weekMinutes: number[] = [0, 0, 0, 0, 0, 0, 0];
   @Trace tagTotals: TagMinutes[] = [];
-  /** 最近几条专注记录，时间倒序 */
   @Trace recentSessions: FocusSession[] = [];
+  @Trace allSessions: FocusSession[] = [];
 
   // ---- 界面状态
   @Trace controlsVisible: boolean = true;
-  /** 窗口宽度（vp），attachWindow 之后才有值 */
   @Trace windowWidthVp: number = 0;
-  /** 状态栏 / 手势条占位：全屏沉浸时控件自己避让 */
   @Trace topInsetVp: number = 0;
   @Trace bottomInsetVp: number = 0;
   @Trace sheet: string = SheetKind.NONE;
   @Trace completion: TimerResult | null = null;
-  /** 极简大时钟 / 翻转屏保是否覆盖在首页之上 */
   @Trace clockOpen: boolean = false;
-  /** 防烧屏：时钟的微移偏移（vp） */
   @Trace burnShift: number = 0;
+  /** 设置页当前所处的二级分区（'' / 'appearance' / 'data' / 'about'），供返回手势拦截 */
+  @Trace settingsSection: string = '';
+  /** 首页或半屏触发的确认弹窗状态 */
+  @Trace confirmKind: string = ConfirmActionKind.NONE;
+  @Trace confirmPayload: string = '';
+  @Trace confirmTitleText: string = '';
+  @Trace confirmMessageText: string = '';
+  @Trace confirmButtonText: string = '确定';
+  @Trace confirmDanger: boolean = false;
 
   get starBalance(): number {
     return Math.max(0, this.starsEarned - this.starsSpent);
@@ -223,11 +288,9 @@ export class AppStore {
 
   // ================================================================ 初始化
 
-  /** 只由 EntryAbility 调用一次（在 loadContent 之前）：读偏好、开数据库、算统计。 */
   async init(context: common.Context): Promise<void> {
     this.context = context;
     this.prefs.openSync(context);
-    // 隐私声明由平台隐私托管在应用启动前完成，应用内不再二次拦截。
     this.privacyAccepted = true;
     this.prefs.put(Key.PRIVACY, true);
     this.engine.onSkip = (forward: boolean): void => {
@@ -242,16 +305,29 @@ export class AppStore {
     } catch (_e) {
       this.systemReducedMotion = false;
     }
-    // 数据库打不开不该拖住整个界面：专注记录暂不可写，其余照常
+    // 先置 ready 让首帧立即稳定上屏，避免冷启动检测超时；RDB / 卡片 IPC / WebDAV 延后异步加载
+    this.ready = true;
+    setTimeout((): void => {
+      this.finishDeferredInit(context).catch((): void => {
+      });
+    }, 180);
+    hilog.info(0x0001, TAG, 'init fast-ready pro=%{public}s scene=%{public}s', `${this.isPro}`, this.sceneId);
+  }
+
+  private async finishDeferredInit(context: common.Context): Promise<void> {
     try {
       await this.db.open(context);
       await this.refreshStats();
     } catch (e) {
       hilog.error(0x0001, TAG, 'database unavailable: %{public}s', JSON.stringify(e));
     }
-    this.ready = true;
     this.publishCard();
-    hilog.info(0x0001, TAG, 'init done pro=%{public}s scene=%{public}s', `${this.isPro}`, this.sceneId);
+    const dav: WebDavSync = WebDavSync.getInstance();
+    dav.ensureLoaded(this.prefs);
+    if (dav.config.enabled && dav.config.autoSync && dav.config.url.length > 0) {
+      dav.syncNow(this, true).catch((): void => {
+      });
+    }
   }
 
   attachWindow(win: window.Window): void {
@@ -264,35 +340,33 @@ export class AppStore {
         this.measureWindow(win);
         this.measureInsets(win);
       });
-    } catch (e) {
-      // 窗口尺寸只是用来给半屏面板定宽度，取不到就按手机处理
+    } catch (_e) {
+      // ignore
     }
   }
 
-  /** 全屏沉浸下状态栏 / 手势条仍然压在画面上，量一次给控件让位。 */
   private measureInsets(win: window.Window): void {
     const density: number = this.density();
     try {
       const system: window.AvoidArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
       this.topInsetVp = Math.round(system.topRect.height / density);
-    } catch (e) {
+    } catch (_e) {
       this.topInsetVp = 0;
     }
     try {
       const indicator: window.AvoidArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
       this.bottomInsetVp = Math.round(indicator.bottomRect.height / density);
-    } catch (e) {
+    } catch (_e) {
       this.bottomInsetVp = 0;
     }
   }
 
-  /** 记录窗口宽度（vp）：宽屏（平板 / 2in1）上面板与顶栏要限宽居中。 */
   private measureWindow(win: window.Window): void {
     try {
       const density: number = this.density();
       this.windowWidthVp = Math.round(win.getWindowProperties().windowRect.width / density);
-    } catch (e) {
-      // 保持上一次的值
+    } catch (_e) {
+      // keep previous
     }
   }
 
@@ -300,12 +374,11 @@ export class AppStore {
     try {
       const d: display.Display = display.getDefaultDisplaySync();
       return d.densityPixels > 0 ? d.densityPixels : 3;
-    } catch (e) {
+    } catch (_e) {
       return 3;
     }
   }
 
-  /** 当前窗口是否按宽屏（平板横屏 / 2in1）布局。 */
   get isWide(): boolean {
     return this.windowWidthVp >= 600;
   }
@@ -325,33 +398,38 @@ export class AppStore {
     this.focusMinutes = p.getNumber(Key.FOCUS_MIN, 25);
     this.breakMinutes = p.getNumber(Key.BREAK_MIN, 5);
     this.autoBreak = p.getBool(Key.AUTO_BREAK, false);
+    this.roundsPerCycle = normalizeRoundsPerCycle(p.getNumber(Key.ROUNDS_PER_CYCLE, 4));
+    this.longBreakMinutes = normalizeLongBreakMinutes(p.getNumber(Key.LONG_BREAK_MIN, 15));
+    this.pauseAudioOnBreak = p.getBool(Key.PAUSE_AUDIO_BREAK, false);
+    this.dailyGoalMinutes = normalizeDailyGoalMinutes(p.getNumber(Key.DAILY_GOAL_MIN, 60));
+    this.deepFocusMode = p.getBool(Key.DEEP_FOCUS, false);
     this.keepScreenOn = p.getBool(Key.KEEP_ON, true);
     this.chimeOn = p.getBool(Key.CHIME, true);
     this.motionMode = p.getString(Key.MOTION, 'system') as MotionMode;
     this.customTags = p.getStringSet(Key.TAGS);
     this.themeMode = p.getString(Key.THEME, 'system') as ThemeMode;
-    this.todos = this.fromJsonList(p.getString(Key.TODOS, '[]') as Object) as TodoItem[];
+    this.todos = parseTodoList(p.getString(Key.TODOS, '[]'));
+    this.activeTodoId = p.getString(Key.ACTIVE_TODO, '');
+    if (this.activeTodoId.length > 0 && !this.activeTodo()) {
+      this.activeTodoId = '';
+    }
     this.isPro = ProLicense.isPro(p);
     this.autoPhase = p.getBool(Key.AUTO_PHASE, false) && this.isPro;
-    // 首次打开：雨夜书房 + 预载一层细雨（默认不出声，等用户点播放）
     if (this.ambient.length === 0 && this.lofiId.length === 0 && !p.getBool(Key.HINT_SHOWN, false)) {
       this.ambient = [{ id: 'rain_window', gain: 0.55 }];
+      p.put(Key.AMBIENT, JSON.stringify(this.ambient));
     }
-    this.timer.configure(this.focusMinutes, this.breakMinutes);
-    // 场景与时段对不上（比如旧数据）时回到默认
+    this.timer.configure(this.focusMinutes, this.breakMinutes, this.roundsPerCycle, this.longBreakMinutes);
     const def: SceneDef = SceneCatalog.find(this.sceneId);
     if (def.weathers.indexOf(this.weather) < 0) {
       this.weather = SceneCatalog.defaultWeather(def.id);
     }
-    // 把混音声明给音频引擎；此时不出声，等用户点播放
     this.applyMix(0);
-    // 自动时段打开时，首帧就是此刻该有的光线
     if (this.autoPhase) {
       this.phase = SceneCatalog.phaseForDate(new Date());
     }
   }
 
-  /** 首帧前定主题：同步读偏好，避免先浅后深闪一下。在 loadContent 之前调用。 */
   applyBootTheme(context: common.Context): void {
     this.prefs.openSync(context);
     const mode: ThemeMode = ThemeModes.parse(this.prefs.getString(Key.THEME, 'system'));
@@ -359,10 +437,6 @@ export class AppStore {
     ThemeManager.applyMode(mode);
   }
 
-  /**
-   * 首次进入的轻提示「点此开启雨声氛围」。
-   * 返回 true 表示这是第一次、需要提示；同时落盘，以后不再提示也不再自动预载雨声。
-   */
   consumeRainHint(): boolean {
     if (this.prefs.getBool(Key.HINT_SHOWN, false)) {
       return false;
@@ -374,7 +448,8 @@ export class AppStore {
 
   private fromJsonList(text: Object): Object[] {
     try {
-      return JSON.parse(text as string) as Object[];
+      const parsed = JSON.parse(text as string) as Object[];
+      return Array.isArray(parsed) ? parsed : [];
     } catch (_e) {
       return [];
     }
@@ -386,7 +461,6 @@ export class AppStore {
     return SceneCatalog.find(this.sceneId);
   }
 
-  /** 选中场景；需要 Pro 而未解锁时返回 false（界面据此开始 15 秒预览）。 */
   selectScene(id: string): boolean {
     const def: SceneDef = SceneCatalog.find(id);
     if (def.isPro && !this.isPro) {
@@ -405,7 +479,6 @@ export class AppStore {
     return true;
   }
 
-  /** 切换时段；非 Pro 返回 false。手动选时段会关掉「跟随时间」。 */
   setPhase(phase: Phase): boolean {
     if (!this.isPro) {
       return false;
@@ -419,7 +492,6 @@ export class AppStore {
     return true;
   }
 
-  /** 开启 / 关闭「场景跟随本机时间」；非 Pro 返回 false。 */
   setAutoPhase(on: boolean): boolean {
     if (on && !this.isPro) {
       return false;
@@ -434,7 +506,6 @@ export class AppStore {
     return true;
   }
 
-  /** 到点换光线；返回是否真的换了。 */
   refreshAutoPhase(): boolean {
     if (!this.autoPhase || this.sceneBackup.length > 0) {
       return false;
@@ -454,7 +525,6 @@ export class AppStore {
     return true;
   }
 
-  /** 切换天气；非 Pro 或该场景不支持时返回 false。 */
   setWeather(weather: Weather): boolean {
     if (!this.isPro || this.sceneDef().weathers.indexOf(weather) < 0) {
       return false;
@@ -474,7 +544,6 @@ export class AppStore {
     return this.sceneBackup.length > 0 ? this.sceneId : '';
   }
 
-  /** 非 Pro 点了 Pro 场景：临时切过去看 15 秒，之后换回原来的场景。 */
   previewScene(id: string): void {
     if (this.isPro) {
       return;
@@ -491,7 +560,6 @@ export class AppStore {
     ToastQueue.show(`正在预览「${def.name}」· 解锁 Pro 后可一直使用`);
   }
 
-  /** 结束场景预览；restore 为真时换回预览前的场景。 */
   endScenePreview(restore: boolean = true): void {
     if (this.scenePreviewTimer >= 0) {
       clearTimeout(this.scenePreviewTimer);
@@ -522,7 +590,6 @@ export class AppStore {
     return this.placed.indexOf(id) >= 0;
   }
 
-  /** 摆上 / 收起一个已拥有的摆件。 */
   togglePlaced(id: string): void {
     const list: string[] = this.placed.slice();
     const idx: number = list.indexOf(id);
@@ -536,10 +603,6 @@ export class AppStore {
     this.persistSoon();
   }
 
-  /**
-   * 用星光兑换一个摆件并摆上。
-   * 返回 null 表示成功；否则返回不能兑换的原因。
-   */
   buyOrnament(id: string): string | null {
     const def: OrnamentDef | null = SceneCatalog.findOrnament(id);
     if (!def) {
@@ -564,7 +627,7 @@ export class AppStore {
     return null;
   }
 
-  // ================================================================ 混音
+  // ================================================================ 混音与预设
 
   get maxAmbientTracks(): number {
     return this.isPro ? Limits.PRO_AMBIENT_TRACKS : Limits.FREE_AMBIENT_TRACKS;
@@ -584,10 +647,6 @@ export class AppStore {
     return def ? def.isPro : false;
   }
 
-  /**
-   * 设置某条环境音的音量（0 = 移除）。
-   * 返回 null 表示成功；否则是给用户看的原因（Pro 内容 / 轨数已满）。
-   */
   setAmbient(id: string, gain: number): string | null {
     const def: AmbientDef | null = SoundCatalog.findAmbient(id);
     if (!def) {
@@ -620,7 +679,6 @@ export class AppStore {
     return null;
   }
 
-  /** 点一下开关一条环境音：开着就关，关着就按默认音量打开。 */
   toggleAmbient(id: string): void {
     const current: number = this.ambientGain(id);
     if (current > 0) {
@@ -647,7 +705,6 @@ export class AppStore {
     this.persistSoon();
   }
 
-  /** 点一下选台：再点同一个台就关掉。 */
   toggleLofi(id: string): void {
     const def: LofiDef | null = SoundCatalog.findLofi(id);
     if (!def) {
@@ -673,7 +730,6 @@ export class AppStore {
     }
   }
 
-  /** 锁屏 / 控制中心的「上一台 / 下一台」。 */
   cycleLofi(forward: boolean): void {
     const all: LofiDef[] = SoundCatalog.lofi;
     const usable: LofiDef[] = [];
@@ -696,7 +752,6 @@ export class AppStore {
     ToastQueue.show(usable[idx].name);
   }
 
-  /** 把当前混音声明给音频引擎。 */
   applyMix(rampMs: number = 350): void {
     this.engine.updateMix(this.ambient, this.lofiId, this.lofiGain, rampMs);
   }
@@ -706,6 +761,7 @@ export class AppStore {
   }
 
   togglePlayback(): void {
+    this.audioPausedForBreak = false;
     if (this.engine.isPlaying) {
       this.engine.pause().catch((): void => {
       });
@@ -713,11 +769,11 @@ export class AppStore {
       this.engine.play().catch((): void => {
       });
     } else {
-      this.openSheet(SheetKind.MIXER);
+      const defaults: MixPreset[] = builtInPresets();
+      this.applyPreset(defaults[0]);
     }
   }
 
-  /** 开始 15 秒试听一个 Pro 声音；试听期间临时替换当前混音。 */
   startPreview(kind: string, id: string): void {
     this.endPreview(false);
     this.previewAmbient = this.ambient;
@@ -736,7 +792,6 @@ export class AppStore {
     }, Limits.PREVIEW_SECONDS * 1000);
   }
 
-  /** 结束试听；restore 为真时把原来的混音还回去。 */
   endPreview(restore: boolean = true): void {
     if (this.previewTimer >= 0) {
       clearTimeout(this.previewTimer);
@@ -759,35 +814,69 @@ export class AppStore {
     }
   }
 
-  // ---- 预设
-
   get canSavePreset(): boolean {
     return this.isPro || this.customPresets.length < Limits.FREE_PRESETS;
   }
 
-  /** 把当前混音存成预设。返回 null 表示成功。 */
-  savePreset(name: string): string | null {
+  /** 把当前混音（及可选的场景与时段）存成预设。返回 null 表示成功。 */
+  savePreset(name: string, bindScene: boolean = false): string | null {
     if (!this.hasSound) {
       return '先调出想要的声音再保存';
     }
     if (!this.canSavePreset) {
       return `免费版最多保存 ${Limits.FREE_PRESETS} 个混音预设，Pro 不限`;
     }
+    const trimmed: string = name.trim();
+    const ambientCopy: AmbientMix[] = [];
+    for (let i = 0; i < this.ambient.length; i++) {
+      ambientCopy.push({ id: this.ambient[i].id, gain: this.ambient[i].gain });
+    }
     const preset: MixPreset = {
       id: Ids.newId(),
-      name: name.length > 0 ? name : `我的配方 ${this.customPresets.length + 1}`,
+      name: trimmed.length > 0 ? trimmed : `我的配方 ${this.customPresets.length + 1}`,
       builtIn: false,
       lofiId: this.lofiId,
       lofiGain: this.lofiGain,
-      ambient: this.ambient
+      ambient: ambientCopy,
+      sceneId: bindScene ? this.sceneId : '',
+      phase: bindScene ? this.phase : '',
+      weather: bindScene ? this.weather : ''
     };
     this.customPresets = this.customPresets.concat([preset]);
     this.persistSoon();
     return null;
   }
 
+  renamePreset(id: string, nextName: string): string | null {
+    const trimmed: string = nextName.trim();
+    if (trimmed.length === 0) {
+      return '请输入预设名称';
+    }
+    const list: MixPreset[] = [];
+    for (let i = 0; i < this.customPresets.length; i++) {
+      const p: MixPreset = this.customPresets[i];
+      if (p.id === id) {
+        list.push({
+          id: p.id,
+          name: trimmed,
+          builtIn: false,
+          lofiId: p.lofiId,
+          lofiGain: p.lofiGain,
+          ambient: p.ambient,
+          sceneId: p.sceneId ?? '',
+          phase: p.phase ?? '',
+          weather: p.weather ?? ''
+        });
+      } else {
+        list.push(p);
+      }
+    }
+    this.customPresets = list;
+    this.persistSoon();
+    return null;
+  }
+
   applyPreset(preset: MixPreset): string | null {
-    // 预设里有 Pro 内容而当前不是 Pro：只提示，不套用
     if (!this.isPro) {
       for (let i = 0; i < preset.ambient.length; i++) {
         if (this.isAmbientPro(preset.ambient[i].id)) {
@@ -800,13 +889,45 @@ export class AppStore {
           return '这套预设包含 Pro 电台';
         }
       }
+      if (preset.sceneId && preset.sceneId.length > 0) {
+        const boundDef: SceneDef = SceneCatalog.find(preset.sceneId);
+        if (boundDef.isPro) {
+          return '这套预设绑定了 Pro 场景';
+        }
+      }
     }
     this.endPreview(false);
-    this.ambient = preset.ambient.slice();
+    const copiedAmbient: AmbientMix[] = [];
+    for (let i = 0; i < preset.ambient.length; i++) {
+      copiedAmbient.push({ id: preset.ambient[i].id, gain: preset.ambient[i].gain });
+    }
+    this.ambient = copiedAmbient;
     this.lofiId = preset.lofiId;
     this.lofiGain = preset.lofiGain;
+    if (preset.sceneId && preset.sceneId.length > 0) {
+      const def: SceneDef = SceneCatalog.find(preset.sceneId);
+      this.endScenePreview(false);
+      this.sceneId = def.id;
+      if (this.isPro) {
+        const nextPhase: Phase = preset.phase === 'day' || preset.phase === 'dusk' || preset.phase === 'night'
+          ? preset.phase : SceneCatalog.defaultPhase(def.id);
+        const rawWeather: Weather = preset.weather === 'clear' || preset.weather === 'rain' || preset.weather === 'snow'
+          ? preset.weather : SceneCatalog.defaultWeather(def.id);
+        this.phase = nextPhase;
+        this.weather = def.weathers.indexOf(rawWeather) >= 0 ? rawWeather : SceneCatalog.defaultWeather(def.id);
+        this.autoPhase = false;
+        this.prefs.put(Key.AUTO_PHASE, false);
+      } else {
+        this.phase = SceneCatalog.defaultPhase(def.id);
+        this.weather = SceneCatalog.defaultWeather(def.id);
+      }
+      this.prefs.put(Key.SCENE, this.sceneId);
+      this.prefs.put(Key.PHASE, this.phase);
+      this.prefs.put(Key.WEATHER, this.weather);
+    }
     this.applyMix();
     this.persistSoon();
+    this.publishCard();
     if (!this.engine.isPlaying) {
       this.engine.play().catch((): void => {
       });
@@ -825,24 +946,188 @@ export class AppStore {
     this.persistSoon();
   }
 
-  // ================================================================ 计时
+  /** 将当前混音与场景氛围编码为 CSPC1:... 分享口令。 */
+  encodeCurrentRecipe(customName: string = ''): string | null {
+    if (!this.hasSound && this.ambient.length === 0 && this.lofiId.length === 0) {
+      return null;
+    }
+    let name: string = customName.trim();
+    if (name.length === 0) {
+      const all: MixPreset[] = this.presets;
+      for (let i = 0; i < all.length; i++) {
+        if (isMixMatchingPreset(
+          {
+            lofiId: this.lofiId,
+            lofiGain: this.lofiGain,
+            ambient: this.ambient,
+            sceneId: this.sceneId,
+            phase: this.phase,
+            weather: this.weather
+          },
+          {
+            lofiId: all[i].lofiId,
+            lofiGain: all[i].lofiGain,
+            ambient: all[i].ambient,
+            sceneId: all[i].sceneId ?? '',
+            phase: all[i].phase ?? '',
+            weather: all[i].weather ?? ''
+          },
+          this.isPro
+        )) {
+          name = all[i].name;
+          break;
+        }
+      }
+    }
+    if (name.length === 0) {
+      name = `${this.sceneDef().name}配方`;
+    }
+    return encodeSpaceRecipe({
+      name: name,
+      lofiId: this.lofiId,
+      lofiGain: this.lofiGain,
+      ambient: this.ambient,
+      sceneId: this.sceneId,
+      phase: this.phase,
+      weather: this.weather
+    });
+  }
+
+  /** 解析并应用 CSPC1:... 空间配方口令；若有预设余量且尚未保存过，自动存入我的配方。 */
+  importSpaceRecipe(rawText: string): RecipeImportOutcome {
+    const decoded: SpaceRecipePayload | null = decodeSpaceRecipe(rawText);
+    if (!decoded) {
+      return new RecipeImportOutcome(false, '未识别到有效的 CSPC1: 空间配方口令');
+    }
+    let lofiDef: LofiDef | null = null;
+    if (decoded.lofiId.length > 0 && decoded.lofiGain > 0) {
+      lofiDef = SoundCatalog.findLofi(decoded.lofiId);
+    }
+    const validAmbient: AmbientMix[] = [];
+    for (let i = 0; i < decoded.ambient.length; i++) {
+      const def: AmbientDef | null = SoundCatalog.findAmbient(decoded.ambient[i].id);
+      if (def && decoded.ambient[i].gain > 0) {
+        validAmbient.push({ id: def.id, gain: decoded.ambient[i].gain });
+      }
+    }
+    let matchedScene: SceneDef | null = null;
+    if (decoded.sceneId && decoded.sceneId.length > 0) {
+      for (let i = 0; i < SceneCatalog.scenes.length; i++) {
+        if (SceneCatalog.scenes[i].id === decoded.sceneId) {
+          matchedScene = SceneCatalog.scenes[i];
+          break;
+        }
+      }
+    }
+    if (!lofiDef && validAmbient.length === 0 && !matchedScene) {
+      return new RecipeImportOutcome(false, '口令中的声音或场景在当前版本不可用');
+    }
+    if (!this.isPro) {
+      if (lofiDef && lofiDef.isPro) {
+        return new RecipeImportOutcome(false, '该配方包含 Pro 专属电台，解锁 Pro 后可导入');
+      }
+      for (let i = 0; i < validAmbient.length; i++) {
+        if (this.isAmbientPro(validAmbient[i].id)) {
+          return new RecipeImportOutcome(false, '该配方包含 Pro 专属环境音，解锁 Pro 后可导入');
+        }
+      }
+    }
+    const trimmedAmbient: AmbientMix[] = validAmbient.slice(0, this.maxAmbientTracks);
+    const applySceneId: string = matchedScene && (this.isPro || !matchedScene.isPro) ? matchedScene.id : '';
+    const tempPreset: MixPreset = {
+      id: Ids.newId(),
+      name: decoded.name,
+      builtIn: false,
+      lofiId: lofiDef ? lofiDef.id : '',
+      lofiGain: lofiDef ? decoded.lofiGain : 0,
+      ambient: trimmedAmbient,
+      sceneId: applySceneId,
+      phase: applySceneId.length > 0 ? (decoded.phase ?? '') : '',
+      weather: applySceneId.length > 0 ? (decoded.weather ?? '') : ''
+    };
+    const applyErr: string | null = this.applyPreset(tempPreset);
+    if (applyErr) {
+      return new RecipeImportOutcome(false, applyErr);
+    }
+    let savedNote: string = '';
+    if ((tempPreset.lofiId.length > 0 || tempPreset.ambient.length > 0) && this.canSavePreset) {
+      let alreadyExists: boolean = false;
+      const existing: MixPreset[] = this.presets;
+      for (let i = 0; i < existing.length; i++) {
+        if (isMixMatchingPreset(
+          {
+            lofiId: tempPreset.lofiId,
+            lofiGain: tempPreset.lofiGain,
+            ambient: tempPreset.ambient,
+            sceneId: tempPreset.sceneId,
+            phase: tempPreset.phase,
+            weather: tempPreset.weather
+          },
+          {
+            lofiId: existing[i].lofiId,
+            lofiGain: existing[i].lofiGain,
+            ambient: existing[i].ambient,
+            sceneId: existing[i].sceneId ?? '',
+            phase: existing[i].phase ?? '',
+            weather: existing[i].weather ?? ''
+          },
+          this.isPro
+        )) {
+          alreadyExists = true;
+          break;
+        }
+      }
+      if (!alreadyExists) {
+        this.customPresets = this.customPresets.concat([tempPreset]);
+        this.persistSoon();
+        savedNote = '并存入我的配方';
+      }
+    }
+    if (matchedScene && matchedScene.isPro && !this.isPro) {
+      return new RecipeImportOutcome(true, `已导入「${decoded.name}」声音（Pro 场景未切换）`);
+    }
+    return new RecipeImportOutcome(true, `已导入「${decoded.name}」${savedNote}`);
+  }
+
+  // ================================================================ 计时与多轮循环
+
+  private enterBreakAudioIfNeeded(): void {
+    if (this.pauseAudioOnBreak && this.engine.isPlaying) {
+      this.audioPausedForBreak = true;
+      this.engine.pause().catch((): void => {
+      });
+    }
+  }
+
+  private exitBreakAudioIfNeeded(): void {
+    if (this.audioPausedForBreak) {
+      this.audioPausedForBreak = false;
+      if (this.hasSound && !this.engine.isPlaying) {
+        this.engine.play().catch((): void => {
+        });
+      }
+    }
+  }
 
   startFocus(): void {
+    this.exitBreakAudioIfNeeded();
+    this.sessionDeepFocusActive = this.deepFocusMode;
+    this.sessionWasDistracted = false;
+    this.lastSessionBonusStars = 0;
+    FocusNotification.cancelDeepFocusReminder();
     this.timer.start();
     this.syncLiveView();
     if (this.context) {
       FocusNotification.request(this.context as common.UIAbilityContext).catch((): void => {});
     }
-    // 北极星流程：一次点击开始专注，同时把当前氛围音带起来
     if (this.hasSound && !this.engine.isPlaying) {
       this.engine.play().catch((): void => {
       });
     }
     this.applyKeepScreenOn();
     this.publishCard();
-    // 开始专注后重新计时：5 秒无操作，坞与顶栏淡出，只留极简时钟
     this.wakeControls();
-    ToastQueue.show('专注中 · 轻点画面可随时暂停');
+    ToastQueue.show(this.deepFocusMode ? '深度沉浸开启 · 留在自习室完成额外 +2 星光' : '专注中 · 轻点画面可随时暂停');
   }
 
   toggleFocusPause(): void {
@@ -864,15 +1149,116 @@ export class AppStore {
   }
 
   stopFocus(): void {
+    this.exitBreakAudioIfNeeded();
+    this.sessionDeepFocusActive = false;
+    this.sessionWasDistracted = false;
+    FocusNotification.cancelDeepFocusReminder();
     this.timer.stopEarly();
     this.liveView.stop();
     this.applyKeepScreenOn();
     this.publishCard();
   }
 
+  restartFocus(): void {
+    this.stopFocus();
+    this.startFocus();
+  }
+
+  /** 运行已满 30 秒时弹防误触确认框；否则直接结束本轮。 */
+  requestStopFocus(): void {
+    if (this.timer.focusedSeconds() >= 30) {
+      this.openConfirm(
+        ConfirmActionKind.STOP_FOCUS,
+        '',
+        '结束本轮专注？',
+        this.timer.focusedSeconds() >= Limits.MIN_SESSION_SECONDS
+          ? `当前已专注 ${Math.floor(this.timer.focusedSeconds() / 60)} 分钟，提前结束会按实际时长入库。`
+          : '当前专注尚不足 1 分钟，提前结束不会记录时长。',
+        '结束本轮',
+        true
+      );
+      return;
+    }
+    this.stopFocus();
+  }
+
+  /** 运行已满 30 秒时弹防误触确认框；否则直接重新开始。 */
+  requestRestartFocus(): void {
+    if (this.timer.focusedSeconds() >= 30) {
+      this.openConfirm(
+        ConfirmActionKind.RESTART_FOCUS,
+        '',
+        '重新开始本轮？',
+        '当前这一轮的倒计时将重新回到起点。',
+        '重新开始',
+        true
+      );
+      return;
+    }
+    this.restartFocus();
+  }
+
+  requestDeletePreset(preset: MixPreset): void {
+    this.openConfirm(
+      ConfirmActionKind.DELETE_PRESET,
+      preset.id,
+      `删除预设「${preset.name}」？`,
+      '删除后无法恢复，但不会影响正在播放的混音。',
+      '删除',
+      true
+    );
+  }
+
+  requestDeleteCustomTag(tag: string): void {
+    this.openConfirm(
+      ConfirmActionKind.DELETE_TAG,
+      tag,
+      `删除标签「${tag}」？`,
+      '历史专注记录中的原标签仍会保留。',
+      '删除',
+      true
+    );
+  }
+
+  private openConfirm(kind: string, payload: string, title: string, message: string,
+    confirmText: string, danger: boolean): void {
+    this.confirmKind = kind;
+    this.confirmPayload = payload;
+    this.confirmTitleText = title;
+    this.confirmMessageText = message;
+    this.confirmButtonText = confirmText;
+    this.confirmDanger = danger;
+  }
+
+  cancelConfirm(): void {
+    this.confirmKind = ConfirmActionKind.NONE;
+    this.confirmPayload = '';
+  }
+
+  executeConfirm(): void {
+    const kind: string = this.confirmKind;
+    const payload: string = this.confirmPayload;
+    this.cancelConfirm();
+    if (kind === ConfirmActionKind.STOP_FOCUS) {
+      this.stopFocus();
+    } else if (kind === ConfirmActionKind.RESTART_FOCUS) {
+      this.restartFocus();
+    } else if (kind === ConfirmActionKind.DELETE_PRESET && payload.length > 0) {
+      this.deletePreset(payload);
+      ToastQueue.show('已删除混音预设');
+    } else if (kind === ConfirmActionKind.DELETE_TAG && payload.length > 0) {
+      if (this.timer.tag === payload) {
+        this.setTag('学习');
+      }
+      this.removeCustomTag(payload);
+      ToastQueue.show('已删除自定义标签');
+    }
+  }
+
   startBreak(): void {
     this.completion = null;
     this.timer.startBreak();
+    this.enterBreakAudioIfNeeded();
     this.syncLiveView();
     this.applyKeepScreenOn();
     this.publishCard();
@@ -881,22 +1267,21 @@ export class AppStore {
   skipBreak(): void {
     this.completion = null;
     this.timer.skipBreak();
+    this.exitBreakAudioIfNeeded();
     this.liveView.stop();
     this.applyKeepScreenOn();
     this.publishCard();
   }
 
-  /** 只收起完成卡，计时状态不变（开着自动休息时休息继续走）。 */
   dismissCompletion(): void {
     this.completion = null;
     this.wakeControls();
   }
 
-  /** 完成卡上的「继续专注」：不休息，直接回到空闲等着开始下一轮。 */
   continueFocus(): void {
     this.completion = null;
-    this.timer.stage = TimerStage.IDLE;
-    this.timer.applyIdleDisplay();
+    this.timer.advanceAfterDone();
+    this.exitBreakAudioIfNeeded();
     this.liveView.stop();
     this.applyKeepScreenOn();
     this.publishCard();
@@ -910,9 +1295,10 @@ export class AppStore {
     }
   }
 
-  /** 把计时阶段推给实况窗：开始 / 暂停 / 休息 / 结束各一次，秒数交给系统走。 */
   private syncLiveView(): void {
     const t: FocusTimer = this.timer;
+    const activeTodo: TodoItem | null = this.activeTodo();
+    const labelSuffix: string = activeTodo ? `${t.tag} · ${activeTodo.title}` : t.tag;
     if (t.stage === TimerStage.FOCUSING || t.stage === TimerStage.PAUSED) {
       const paused: boolean = t.stage === TimerStage.PAUSED;
       const countdown: boolean = t.mode === 'pomodoro';
@@ -920,21 +1306,22 @@ export class AppStore {
         const totalMs: number = this.focusMinutes * 60 * 1000;
         const remainMs: number = Math.max(0, t.remaining) * 1000;
         this.liveView.show(new LiveFocusState(
-          paused ? `专注已暂停 · ${t.tag}` : `专注中 · ${t.tag}`,
+          paused ? `专注已暂停 · ${labelSuffix}` : `专注中 · ${labelSuffix}`,
           formatClock(t.remaining), t.tag, remainMs, totalMs - remainMs, t.progress * 100, true, paused));
       } else {
         this.liveView.show(new LiveFocusState(
-          paused ? `专注已暂停 · ${t.tag}` : `专注中 · ${t.tag}`,
+          paused ? `专注已暂停 · ${labelSuffix}` : `专注中 · ${labelSuffix}`,
           formatClock(t.elapsed), t.tag, 0, t.elapsed * 1000, 0, false, paused));
       }
       return;
     }
     if (t.stage === TimerStage.BREAK || t.stage === TimerStage.BREAK_PAUSED) {
       const paused: boolean = t.stage === TimerStage.BREAK_PAUSED;
-      const total: number = Math.max(1, this.breakMinutes * 60);
+      const total: number = Math.max(1, t.activeBreakTotalSeconds);
+      const breakLabel: string = t.isLongBreak ? '长休息' : '休息';
       this.liveView.show(new LiveFocusState(
-        paused ? '休息已暂停' : '休息一下',
-        formatClock(t.breakRemaining), '休息', Math.max(0, t.breakRemaining) * 1000, 0,
+        paused ? `${breakLabel}已暂停` : `${breakLabel}一下`,
+        formatClock(t.breakRemaining), breakLabel, Math.max(0, t.breakRemaining) * 1000, 0,
         (1 - t.breakRemaining / total) * 100, true, paused));
       return;
     }
@@ -945,19 +1332,61 @@ export class AppStore {
     this.focusMinutes = minutes;
     this.prefs.put(Key.FOCUS_MIN, minutes);
     this.persistSoon();
-    this.timer.configure(minutes, this.breakMinutes);
+    this.timer.configure(minutes, this.breakMinutes, this.roundsPerCycle, this.longBreakMinutes);
   }
 
   setBreakMinutes(minutes: number): void {
     this.breakMinutes = minutes;
     this.prefs.put(Key.BREAK_MIN, minutes);
     this.persistSoon();
-    this.timer.configure(this.focusMinutes, minutes);
+    this.timer.configure(this.focusMinutes, minutes, this.roundsPerCycle, this.longBreakMinutes);
+  }
+
+  setRoundsPerCycle(rounds: number): void {
+    const next: number = normalizeRoundsPerCycle(rounds);
+    this.roundsPerCycle = next;
+    this.prefs.put(Key.ROUNDS_PER_CYCLE, next);
+    this.persistSoon();
+    this.timer.configure(this.focusMinutes, this.breakMinutes, next, this.longBreakMinutes);
+  }
+
+  setLongBreakMinutes(minutes: number): void {
+    const next: number = normalizeLongBreakMinutes(minutes);
+    this.longBreakMinutes = next;
+    this.prefs.put(Key.LONG_BREAK_MIN, next);
+    this.persistSoon();
+    this.timer.configure(this.focusMinutes, this.breakMinutes, this.roundsPerCycle, next);
+  }
+
+  setPauseAudioOnBreak(on: boolean): void {
+    this.pauseAudioOnBreak = on;
+    this.prefs.put(Key.PAUSE_AUDIO_BREAK, on);
+    this.persistSoon();
+  }
+
+  setDailyGoalMinutes(minutes: number): void {
+    const next: number = normalizeDailyGoalMinutes(minutes);
+    this.dailyGoalMinutes = next;
+    this.prefs.put(Key.DAILY_GOAL_MIN, next);
+    this.persistSoon();
+  }
+
+  setDeepFocusMode(on: boolean): void {
+    this.deepFocusMode = on;
+    this.prefs.put(Key.DEEP_FOCUS, on);
+    if (on && this.timer.stage === TimerStage.FOCUSING && !this.sessionDeepFocusActive) {
+      this.sessionDeepFocusActive = true;
+    }
+    if (on && this.context) {
+      FocusNotification.request(this.context as common.UIAbilityContext).catch((): void => {});
+    }
+    this.persistSoon();
   }
 
   private onTimerFinish(result: TimerResult): void {
     if (result.kind === 'break') {
       this.liveView.stop();
+      this.exitBreakAudioIfNeeded();
       if (this.chimeOn) {
         this.engine.playSfx('chime_break_done');
       }
@@ -966,29 +1395,52 @@ export class AppStore {
       this.publishCard();
       return;
     }
-    // 专注：满一分钟才入库
+    const boundTodo: TodoItem | null = this.activeTodo();
+    const boundTodoId: string = boundTodo ? boundTodo.id : '';
     const record: boolean = result.seconds >= Limits.MIN_SESSION_SECONDS;
+    const isSessionCompleted: boolean = result.mode === 'countup' ? true : result.completed;
+    const undistracted: boolean = this.sessionDeepFocusActive && !this.sessionWasDistracted && isSessionCompleted;
+    this.sessionDeepFocusActive = false;
+    this.sessionWasDistracted = false;
+    FocusNotification.cancelDeepFocusReminder();
+    this.completionNote = '';
+    this.lastSessionTodoId = boundTodoId;
+
     if (record) {
+      const sessionId: string = Ids.newId();
+      this.lastSessionId = sessionId;
       const session: FocusSession = {
-        id: Ids.newId(),
+        id: sessionId,
         tag: result.tag,
         mode: result.mode,
         plannedMinutes: result.plannedMinutes,
         actualSeconds: result.seconds,
         sceneId: this.sceneId,
-        // 正计时没有终点，只要专注过就算完成；番茄钟以走满为准
-        completed: result.mode === 'countup' ? true : result.completed,
+        completed: isSessionCompleted,
         startedAt: Date.now() - result.seconds * 1000,
-        endedAt: Date.now()
+        endedAt: Date.now(),
+        note: '',
+        todoId: boundTodoId,
+        undistracted: undistracted
       };
+      const bonusStars: number = calcSessionBonusStars(session);
+      this.lastSessionBonusStars = bonusStars;
+      if (boundTodoId.length > 0) {
+        this.todos = creditTodoFocus(this.todos, boundTodoId, result.seconds, isSessionCompleted, Date.now());
+        this.persistSoon();
+      }
       this.db.insertSession(session).then((): void => {
         this.refreshStats().catch((): void => {
         });
       }).catch((e: Error): void => {
         hilog.error(0x0001, TAG, 'insert session failed %{public}s', e.message);
       });
-      this.starsEarned += Math.floor(result.seconds / 60);
+      this.starsEarned += Math.floor(result.seconds / 60) + bonusStars;
+    } else {
+      this.lastSessionId = '';
+      this.lastSessionBonusStars = 0;
     }
+
     if (result.completed) {
       if (this.chimeOn) {
         this.engine.playSfx('chime_focus_done');
@@ -997,8 +1449,9 @@ export class AppStore {
         FocusNotification.publish(Math.floor(result.seconds / 60));
       }
       this.completion = result;
-      if (this.autoBreak) {
+      if (this.autoBreak || result.longBreakSuggested) {
         this.timer.startBreak();
+        this.enterBreakAudioIfNeeded();
         this.syncLiveView();
       } else {
         this.liveView.stop();
@@ -1011,25 +1464,155 @@ export class AppStore {
     this.publishCard();
   }
 
-  // ================================================================ 待办
-
-  addTodo(title: string): void {
-    const text: string = title.trim();
-    if (text.length === 0) {
+  /** 完成卡上实时保存本轮专注收获笔记。 */
+  saveCompletionNote(note: string): void {
+    this.completionNote = note;
+    const sessionId: string = this.lastSessionId;
+    if (sessionId.length === 0) {
       return;
     }
-    const item: TodoItem = { id: Ids.newId(), title: text, done: false, createdAt: Date.now() };
+    const trimmed: string = note.trim();
+    for (let i = 0; i < this.allSessions.length; i++) {
+      if (this.allSessions[i].id === sessionId) {
+        this.allSessions[i].note = trimmed;
+      }
+    }
+    for (let i = 0; i < this.recentSessions.length; i++) {
+      if (this.recentSessions[i].id === sessionId) {
+        this.recentSessions[i].note = trimmed;
+      }
+    }
+    this.db.updateSessionNote(sessionId, trimmed).catch((): void => {
+    });
+  }
+
+  // ================================================================ 待办
+
+  activeTodo(): TodoItem | null {
+    if (this.activeTodoId.length === 0) {
+      return null;
+    }
+    for (let i = 0; i < this.todos.length; i++) {
+      if (this.todos[i].id === this.activeTodoId && !this.todos[i].done) {
+        return this.todos[i];
+      }
+    }
+    return null;
+  }
+
+  findTodo(id: string): TodoItem | null {
+    if (!id) {
+      return null;
+    }
+    for (let i = 0; i < this.todos.length; i++) {
+      if (this.todos[i].id === id) {
+        return this.todos[i];
+      }
+    }
+    return null;
+  }
+
+  todoTitleMap(): Map<string, string> {
+    const map: Map<string, string> = new Map<string, string>();
+    for (let i = 0; i < this.todos.length; i++) {
+      map.set(this.todos[i].id, this.todos[i].title);
+    }
+    return map;
+  }
+
+  addTodo(title: string): void {
+    const err: string | null = this.addTodoItem(title, 'medium', '', 1, '');
+    if (err) {
+      ToastQueue.show(err);
+    }
+  }
+
+  addTodoItem(title: string, priority: TodoPriority, tag: string,
+    targetPomodoros: number, note: string): string | null {
+    const text: string = title.trim();
+    if (text.length === 0) {
+      return '请先输入待办内容';
+    }
+    if (countUndoneTodos(this.todos) >= MAX_ACTIVE_TODOS) {
+      return `进行中的待办已达 ${MAX_ACTIVE_TODOS} 条上限，先清理一些吧`;
+    }
+    const now: number = Date.now();
+    const item: TodoItem = {
+      id: Ids.newId(),
+      title: text,
+      done: false,
+      createdAt: now,
+      priority: normalizePriority(priority),
+      tag: tag.trim(),
+      targetPomodoros: clampTargetPomodoros(targetPomodoros),
+      completedPomodoros: 0,
+      focusedSeconds: 0,
+      note: note.trim(),
+      updatedAt: now
+    };
     this.todos = this.todos.concat([item]);
     this.persistSoon();
+    this.publishCard();
+    return null;
+  }
+
+  updateTodo(id: string, title: string, priority: TodoPriority, tag: string,
+    targetPomodoros: number, note: string): string | null {
+    const text: string = title.trim();
+    if (text.length === 0) {
+      return '待办标题不能为空';
+    }
+    const now: number = Date.now();
+    const list: TodoItem[] = [];
+    for (let i = 0; i < this.todos.length; i++) {
+      const t: TodoItem = this.todos[i];
+      if (t.id === id) {
+        list.push({
+          id: t.id,
+          title: text,
+          done: t.done,
+          createdAt: t.createdAt,
+          priority: normalizePriority(priority),
+          tag: tag.trim(),
+          targetPomodoros: clampTargetPomodoros(targetPomodoros),
+          completedPomodoros: t.completedPomodoros,
+          focusedSeconds: t.focusedSeconds,
+          note: note.trim(),
+          updatedAt: now
+        });
+      } else {
+        list.push(t);
+      }
+    }
+    this.todos = list;
+    this.persistSoon();
+    this.publishCard();
+    if (this.activeTodoId === id && tag.trim().length > 0) {
+      this.setTag(tag.trim());
+    }
+    return null;
   }
 
   toggleTodo(id: string): void {
     const list: TodoItem[] = [];
     let becameDone: boolean = false;
+    const now: number = Date.now();
     for (let i = 0; i < this.todos.length; i++) {
       const t: TodoItem = this.todos[i];
       if (t.id === id) {
-        const updated: TodoItem = { id: t.id, title: t.title, done: !t.done, createdAt: t.createdAt };
+        const updated: TodoItem = {
+          id: t.id,
+          title: t.title,
+          done: !t.done,
+          createdAt: t.createdAt,
+          priority: t.priority,
+          tag: t.tag,
+          targetPomodoros: t.targetPomodoros,
+          completedPomodoros: t.completedPomodoros,
+          focusedSeconds: t.focusedSeconds,
+          note: t.note ?? '',
+          updatedAt: now
+        };
         list.push(updated);
         becameDone = updated.done;
       } else {
@@ -1037,10 +1620,15 @@ export class AppStore {
       }
     }
     this.todos = list;
+    if (becameDone && this.activeTodoId === id) {
+      this.activeTodoId = '';
+      this.prefs.put(Key.ACTIVE_TODO, '');
+    }
     if (becameDone && this.chimeOn) {
       this.engine.playSfx('tick_todo');
     }
     this.persistSoon();
+    this.publishCard();
   }
 
   removeTodo(id: string): void {
@@ -1051,7 +1639,12 @@ export class AppStore {
       }
     }
     this.todos = list;
+    if (this.activeTodoId === id) {
+      this.activeTodoId = '';
+      this.prefs.put(Key.ACTIVE_TODO, '');
+    }
     this.persistSoon();
+    this.publishCard();
   }
 
   clearDoneTodos(): void {
@@ -1063,16 +1656,61 @@ export class AppStore {
     }
     this.todos = list;
     this.persistSoon();
+    this.publishCard();
   }
 
-  /** 跨天了：前一天及更早的「已完成」自动清掉；没完成的留着。 */
+  /** 从待办行点「专注」：绑定任务、同步标签、开启/回到专注并返回主场景。 */
+  focusOnTodo(id: string): void {
+    const item: TodoItem | null = this.findTodo(id);
+    if (!item || item.done) {
+      return;
+    }
+    this.activeTodoId = item.id;
+    this.prefs.put(Key.ACTIVE_TODO, item.id);
+    if (item.tag.length > 0) {
+      if (this.allTags.indexOf(item.tag) < 0) {
+        this.addCustomTag(item.tag);
+      }
+      this.setTag(item.tag);
+    }
+    this.sheet = SheetKind.NONE;
+    this.pathStack.clear();
+    if (this.timer.stage === TimerStage.BREAK || this.timer.stage === TimerStage.BREAK_PAUSED) {
+      this.skipBreak();
+      this.startFocus();
+    } else if (this.timer.stage === TimerStage.IDLE || this.timer.stage === TimerStage.DONE) {
+      this.startFocus();
+    } else if (this.timer.stage === TimerStage.PAUSED) {
+      this.toggleFocusPause();
+      ToastQueue.show(`继续专注 · ${item.title}`);
+    } else {
+      this.syncLiveView();
+      this.publishCard();
+      this.wakeControls();
+      ToastQueue.show(`已关联待办 · ${item.title}`);
+    }
+    this.persistSoon();
+  }
+
+  unbindActiveTodo(): void {
+    this.activeTodoId = '';
+    this.prefs.put(Key.ACTIVE_TODO, '');
+    this.persistSoon();
+    if (this.timer.stage !== TimerStage.IDLE) {
+      this.syncLiveView();
+    }
+    this.publishCard();
+  }
+
+  /** 跨天自动清理前一天及更早的「已完成」待办。 */
   rolloverTodos(): void {
     const today: string = Dates.todayKey();
     const list: TodoItem[] = [];
     let cleaned: number = 0;
     for (let i = 0; i < this.todos.length; i++) {
       const t: TodoItem = this.todos[i];
-      const stale: boolean = Dates.keyOf(new Date(t.createdAt)) !== today;
+      const stamp: number = t.updatedAt ?? t.createdAt;
+      const stale: boolean = Dates.keyOf(new Date(stamp)) !== today;
       if (stale && t.done) {
         cleaned += 1;
       } else {
@@ -1082,6 +1720,7 @@ export class AppStore {
     if (cleaned > 0) {
       this.todos = list;
       this.persistSoon();
+      this.publishCard();
       ToastQueue.show(`已清理昨天完成的 ${cleaned} 件事`);
     }
   }
@@ -1113,7 +1752,6 @@ export class AppStore {
     this.persistSoon();
   }
 
-  /** 场景的微动效要不要跑。 */
   motionEnabled(): boolean {
     if (this.motionMode === 'on') {
       return true;
@@ -1124,7 +1762,6 @@ export class AppStore {
     return !this.systemReducedMotion;
   }
 
-  /** 「减弱动态效果」跟随系统：回到前台时重新读一次系统开关。 */
   refreshSystemMotion(): void {
     try {
       this.systemReducedMotion = accessibility.isAnimationReduceEnabledSync();
@@ -1141,7 +1778,7 @@ export class AppStore {
 
   addCustomTag(tag: string): void {
     const text: string = tag.trim();
-    if (text.length === 0 || this.customTags.indexOf(text) >= 0 || this.allTags.length >= 8) {
+    if (text.length === 0 || this.allTags.indexOf(text) >= 0 || this.allTags.length >= Limits.MAX_ALL_TAGS) {
       return;
     }
     this.customTags = this.customTags.concat([text]);
@@ -1161,7 +1798,6 @@ export class AppStore {
     this.persistSoon();
   }
 
-  /** 专注进行中且用户开着常亮时，屏幕不熄；大时钟打开时始终常亮。 */
   applyKeepScreenOn(): void {
     const win: window.Window | null = this.mainWindow;
     if (!win) {
@@ -1175,12 +1811,10 @@ export class AppStore {
 
   // ================================================================ Pro
 
-  /** 从持久化里重读 Pro 状态（购买 / 恢复后调用）。 */
   refreshPro(): void {
     this.isPro = ProLicense.isPro(this.prefs);
     if (this.isPro) {
       this.endPreview(false);
-      // 刚解锁：正在预览的 Pro 场景直接留下来
       this.sceneBackup = [];
       if (this.scenePreviewTimer >= 0) {
         clearTimeout(this.scenePreviewTimer);
@@ -1190,7 +1824,6 @@ export class AppStore {
     }
   }
 
-  /** 需要解锁才能继续的操作：已解锁就立刻执行，否则先开预览。 */
   requirePro(action: () => void): void {
     if (this.isPro) {
       action();
@@ -1199,7 +1832,7 @@ export class AppStore {
     this.openSheet(SheetKind.PRO);
   }
 
-  // ================================================================ 统计
+  // ================================================================ 统计与报告导出
 
   async refreshStats(): Promise<void> {
     const sessions: FocusSession[] = await this.db.allSessions();
@@ -1227,7 +1860,6 @@ export class AppStore {
       const prev: number | undefined = byTag.get(s.tag);
       byTag.set(s.tag, (prev === undefined ? 0 : prev) + s.actualSeconds);
     }
-    // 连续陪伴天数：今天没专注也不算断，从昨天往前数
     let streak: number = 0;
     let cursor: Date = daySet.has(todayKey) ? todayStart : new Date(todayStart.getTime() - 86400000);
     while (daySet.has(Dates.keyOf(cursor)) && streak < 3650) {
@@ -1236,7 +1868,7 @@ export class AppStore {
     }
     this.todaySeconds = today;
     this.totalFocusSeconds = total;
-    this.starsEarned = Math.floor(total / 60);
+    this.starsEarned = calcTotalStarsEarned(sessions);
     this.streakDays = streak;
     this.weekMinutes = week;
     const tags: TagMinutes[] = [];
@@ -1245,14 +1877,42 @@ export class AppStore {
     });
     tags.sort((a: TagMinutes, b: TagMinutes): number => b.seconds - a.seconds);
     this.tagTotals = tags;
-    // 最近几条按时间倒序，给统计页的「最近专注」列表用
-    const recent: FocusSession[] = sessions.slice();
-    recent.sort((a: FocusSession, b: FocusSession): number => b.startedAt - a.startedAt);
-    this.recentSessions = recent.slice(0, RECENT_LIMIT);
+    const desc: FocusSession[] = sessions.slice();
+    desc.sort((a: FocusSession, b: FocusSession): number => b.startedAt - a.startedAt);
+    this.allSessions = desc;
+    this.recentSessions = desc.slice(0, RECENT_LIMIT);
     this.publishCard();
   }
 
-  /** 把今日专注与上次场景写进桌面卡片快照。 */
+  /** 导出专注记录报告（Markdown 或 CSV）到用户通过系统选择器指定的路径。 */
+  async exportFocusReport(ctx: common.Context, sessions: FocusSession[], format: 'md' | 'csv'): Promise<string> {
+    if (sessions.length === 0) {
+      return '暂无可导出的专注记录';
+    }
+    const titles: Map<string, string> = this.todoTitleMap();
+    const content: string = format === 'md'
+      ? sessionsToMarkdown(sessions, titles, Date.now())
+      : sessionsToCsv(sessions, titles);
+    const ext: string = format === 'md' ? '.md' : '.csv';
+    const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(ctx);
+    const name: string = `CozySpace_专注报告_${Dates.todayKey().replace(/-/g, '')}${ext}`;
+    const options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+    options.newFileNames = [name];
+    options.fileSuffixChoices = [ext];
+    const uris: string[] = await docPicker.save(options);
+    if (!uris || uris.length === 0) {
+      return '已取消导出';
+    }
+    const file: fs.File = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+    try {
+      const bytes: Uint8Array = util.TextEncoder.create('utf-8').encodeInto(content);
+      fs.writeSync(file.fd, bytes.buffer);
+    } finally {
+      fs.closeSync(file);
+    }
+    return `已导出 ${sessions.length} 条记录（${ext}）`;
+  }
+
   private publishCard(): void {
     const ctx: common.Context | null = this.context;
     if (!this.privacyAccepted || ctx === null) {
@@ -1271,6 +1931,8 @@ export class AppStore {
     } else if (this.todaySeconds > 0) {
       hint = '点按再专注一轮';
     }
+    const undoneList: TodoItem[] = filterTodos(this.todos, 'undone', this.activeTodoId);
+    const active: TodoItem | null = this.activeTodo();
     const snapshot: CardSnapshot = {
       hasToday: this.todaySeconds > 0,
       todayMinutes: Math.floor(this.todaySeconds / 60),
@@ -1279,12 +1941,15 @@ export class AppStore {
       sceneTint: SceneCatalog.tint(this.sceneId, this.phase),
       phaseName: SceneCatalog.phaseName(this.phase),
       focusing: focusing,
-      hint: hint
+      hint: hint,
+      activeTodoTitle: active ? active.title : '',
+      todo1: undoneList.length > 0 ? undoneList[0].title : '',
+      todo2: undoneList.length > 1 ? undoneList[1].title : '',
+      undoneCount: undoneList.length
     };
     CozyCard.publish(ctx, this.prefs, snapshot);
   }
 
-  /** 桌面卡片 / 外部入口带进来的动作用这个入口排队。 */
   setPendingAction(action: string): void {
     if (action.length === 0) {
       return;
@@ -1295,21 +1960,41 @@ export class AppStore {
     }
   }
 
-  /** 数据与隐私都就绪后执行卡片动作；只消费一次。 */
   consumePendingAction(): void {
     const action: string = this.pendingAction;
     this.pendingAction = '';
-    if (action !== 'focusNow') {
+    if (action === 'focusNow') {
+      this.sheet = SheetKind.NONE;
+      this.clockOpen = false;
+      this.pathStack.clear();
+      if (this.timer.stage === TimerStage.IDLE || this.timer.stage === TimerStage.DONE) {
+        this.startFocus();
+      } else if (this.timer.stage === TimerStage.PAUSED) {
+        this.toggleFocusPause();
+      }
       return;
     }
-    if (this.timer.stage === TimerStage.IDLE || this.timer.stage === TimerStage.DONE) {
-      this.startFocus();
-    } else if (this.timer.stage === TimerStage.PAUSED) {
-      this.toggleFocusPause();
+    if (action === 'openTodo') {
+      this.sheet = SheetKind.NONE;
+      this.clockOpen = false;
+      const names: string[] = this.pathStack.getAllPathName();
+      if (names.length === 0 || names[names.length - 1] !== Page.TODO) {
+        this.pathStack.clear();
+        this.openPage(Page.TODO);
+      }
+      return;
+    }
+    if (action === 'openStats') {
+      this.sheet = SheetKind.NONE;
+      this.clockOpen = false;
+      const names: string[] = this.pathStack.getAllPathName();
+      if (names.length === 0 || names[names.length - 1] !== Page.STATS) {
+        this.pathStack.clear();
+        this.openPage(Page.STATS);
+      }
     }
   }
 
-  /** 删除一条专注记录（统计页「最近专注」里逐条删），然后重算统计。 */
   async deleteSession(id: string): Promise<void> {
     await this.db.deleteSession(id);
     await this.refreshStats();
@@ -1317,7 +2002,6 @@ export class AppStore {
 
   // ================================================================ 界面状态
 
-  /** 轻点画面：显示悬浮控件，并重置 5 秒自动隐藏的倒计时。 */
   wakeControls(): void {
     this.controlsVisible = true;
     this.scheduleControlsHide();
@@ -1328,7 +2012,6 @@ export class AppStore {
       clearTimeout(this.controlsTimer);
     }
     this.controlsTimer = setTimeout((): void => {
-      // 面板开着时不隐藏，免得面板背后先空掉
       if (this.sheet === SheetKind.NONE) {
         this.controlsVisible = false;
       }
@@ -1351,26 +2034,26 @@ export class AppStore {
     this.wakeControls();
   }
 
-  /** 打开极简大时钟：收起面板、保持常亮；计时照常走。 */
   openClock(): void {
     this.sheet = SheetKind.NONE;
     this.clockOpen = true;
     this.applyKeepScreenOn();
   }
 
-  /** 轻点任意处退出大时钟，回到原来的场景。 */
   closeClock(): void {
     this.clockOpen = false;
     this.applyKeepScreenOn();
     this.wakeControls();
   }
 
-  /** 打开二级页面：name 取 'stats' / 'settings' / 'pro' / 'legal'。 */
   openPage(name: string, param: Object | null = null): void {
     this.controlsVisible = true;
     if (this.controlsTimer >= 0) {
       clearTimeout(this.controlsTimer);
       this.controlsTimer = -1;
+    }
+    if (name === Page.SETTINGS) {
+      this.settingsSection = '';
     }
     if (param) {
       this.pathStack.pushPath({ name: name, param: param });
@@ -1379,12 +2062,12 @@ export class AppStore {
     }
   }
 
-  /** 每 15 分钟挪 1~2vp，防 OLED 烧屏。 */
   tickBurnShift(): void {
     this.burnShift = this.burnShift === 0 ? 1.5 : (this.burnShift > 0 ? -1 : 0);
   }
 
   onForeground(): void {
+    FocusNotification.cancelDeepFocusReminder();
     this.timer.refresh();
     this.rolloverTodos();
     this.refreshSystemMotion();
@@ -1395,33 +2078,39 @@ export class AppStore {
   }
 
   /**
-   * 系统栏配色。首页铺满全屏、系统栏压在场景上：白昼场景墙色偏亮用深色图标，
-   * 黄昏 / 夜晚用白色；二级页盖上来后交还给主题（restoreChrome）。
+   * 系统栏配色：
+   * - 二级页面：交还给 ThemeManager，随浅色 / 深色主题自动切换图标深浅；
+   * - 首页主场景：当白昼时段（尤其雪夜木屋白昼、午后咖啡馆、樱花阳台等浅亮顶部）时采用深色状态栏图标（#1E1B26），
+   *   黄昏 / 夜晚或大时钟全屏深色底时采用白色图标（#FFFFFF），始终保证清晰可读。
    */
   applyBars(navBarVisible: boolean): void {
     if (navBarVisible) {
-      // 场景铺满全屏：系统栏压一层深色底，白字白图标，昼夜场景都看得清
-      ThemeManager.setImmersive(true, '#161B2C', '#FFFFFF');
+      if (this.clockOpen) {
+        ThemeManager.setImmersive(true, '#161B2C', '#FFFFFF');
+      } else if (this.phase === 'day') {
+        ThemeManager.setImmersive(true, SceneCatalog.tint(this.sceneId, this.phase), '#1E1B26');
+      } else {
+        ThemeManager.setImmersive(true, '#161B2C', '#FFFFFF');
+      }
     } else {
       ThemeManager.restoreChrome();
     }
   }
 
-  /** 退到后台：把节流中的落盘立刻写完，防止被系统回收时丢最近 400ms 的改动。 */
   onBackground(): void {
-    if (this.flushTimer >= 0) {
-      clearTimeout(this.flushTimer);
-      this.flushTimer = -1;
+    if (this.timer.stage === TimerStage.FOCUSING && this.deepFocusMode) {
+      this.sessionWasDistracted = true;
+      FocusNotification.publishDeepFocusReminder();
     }
+    this.flushNow();
     if (this.controlsTimer >= 0) {
       clearTimeout(this.controlsTimer);
       this.controlsTimer = -1;
     }
     this.publishCard();
-    this.persistAll();
   }
 
-  // ================================================================ 备份
+  // ================================================================ 备份与同步
 
   private buildBundle(): BackupBundle {
     return {
@@ -1438,6 +2127,11 @@ export class AppStore {
         focusMinutes: this.focusMinutes,
         breakMinutes: this.breakMinutes,
         autoBreak: this.autoBreak,
+        roundsPerCycle: this.roundsPerCycle,
+        longBreakMinutes: this.longBreakMinutes,
+        pauseAudioOnBreak: this.pauseAudioOnBreak,
+        dailyGoalMinutes: this.dailyGoalMinutes,
+        deepFocusMode: this.deepFocusMode,
         keepScreenOn: this.keepScreenOn,
         chimeOn: this.chimeOn,
         motionMode: this.motionMode,
@@ -1453,10 +2147,14 @@ export class AppStore {
     };
   }
 
-  /** 备份导出：系统保存面板 → 写 JSON。返回提示文字。 */
-  async exportBackup(ctx: common.Context): Promise<string> {
+  async buildExportBundle(): Promise<BackupBundle> {
     const bundle: BackupBundle = this.buildBundle();
     bundle.sessions = await this.db.allSessions();
+    return bundle;
+  }
+
+  async exportBackup(ctx: common.Context): Promise<string> {
+    const bundle: BackupBundle = await this.buildExportBundle();
     const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(ctx);
     const name: string = `CozySpace_备份_${Dates.todayKey().replace(/-/g, '')}.json`;
     const options: picker.DocumentSaveOptions = { newFileNames: [name] };
@@ -1465,13 +2163,15 @@ export class AppStore {
       return '已取消导出';
     }
     const file: fs.File = fs.openSync(uris[0], fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-    const bytes: Uint8Array = util.TextEncoder.create('utf-8').encodeInto(BackupCodec.encode(bundle));
-    fs.writeSync(file.fd, bytes.buffer);
-    fs.closeSync(file);
+    try {
+      const bytes: Uint8Array = util.TextEncoder.create('utf-8').encodeInto(BackupCodec.encode(bundle));
+      fs.writeSync(file.fd, bytes.buffer);
+    } finally {
+      fs.closeSync(file);
+    }
     return `已导出 ${bundle.sessions.length} 条专注记录`;
   }
 
-  /** 选一个备份文件并解析，返回 null 表示用户取消或文件无效。 */
   async pickBackup(ctx: common.Context): Promise<BackupBundle | null> {
     const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(ctx);
     const options: picker.DocumentSelectOptions = { maxSelectNumber: 1 };
@@ -1492,8 +2192,7 @@ export class AppStore {
   }
 
   /**
-   * 从备份恢复。merge = true 时把记录并进来；false 时先清空再写（覆盖）。
-   * 返回提示文字。
+   * 从备份恢复。merge = true 时按主键去重合并记录、待办与预设；false 时先清空再按备份覆盖。
    */
   async restoreBackup(bundle: BackupBundle, merge: boolean): Promise<string> {
     if (!merge) {
@@ -1507,16 +2206,22 @@ export class AppStore {
       this.placed = bundle.placedOrnaments;
       this.starsSpent = bundle.starsSpent;
     } else {
-      this.todos = this.todos.concat(bundle.todos);
-      this.customPresets = this.customPresets.concat(bundle.presets);
+      this.todos = mergeTodoLists(this.todos, bundle.todos);
+      this.customPresets = this.mergePresets(this.customPresets, bundle.presets);
       this.owned = this.mergeUnique(this.owned, bundle.ownedOrnaments);
       this.placed = this.mergeUnique(this.placed, bundle.placedOrnaments);
+      this.starsSpent = Math.max(this.starsSpent, bundle.starsSpent);
     }
     const s: BackupSettings = bundle.settings;
     if (!merge) {
       this.focusMinutes = s.focusMinutes;
       this.breakMinutes = s.breakMinutes;
       this.autoBreak = s.autoBreak;
+      this.roundsPerCycle = normalizeRoundsPerCycle(s.roundsPerCycle);
+      this.longBreakMinutes = normalizeLongBreakMinutes(s.longBreakMinutes);
+      this.pauseAudioOnBreak = s.pauseAudioOnBreak === true;
+      this.dailyGoalMinutes = normalizeDailyGoalMinutes(s.dailyGoalMinutes);
+      this.deepFocusMode = s.deepFocusMode === true;
       this.keepScreenOn = s.keepScreenOn;
       this.chimeOn = s.chimeOn;
       this.motionMode = s.motionMode as MotionMode;
@@ -1525,19 +2230,54 @@ export class AppStore {
       this.phase = s.phase as Phase;
       this.weather = s.weather as Weather;
       this.autoPhase = s.autoPhase === true && this.isPro;
+      this.prefs.put(Key.FOCUS_MIN, this.focusMinutes);
+      this.prefs.put(Key.BREAK_MIN, this.breakMinutes);
+      this.prefs.put(Key.AUTO_BREAK, this.autoBreak);
+      this.prefs.put(Key.ROUNDS_PER_CYCLE, this.roundsPerCycle);
+      this.prefs.put(Key.LONG_BREAK_MIN, this.longBreakMinutes);
+      this.prefs.put(Key.PAUSE_AUDIO_BREAK, this.pauseAudioOnBreak);
+      this.prefs.put(Key.DAILY_GOAL_MIN, this.dailyGoalMinutes);
+      this.prefs.put(Key.DEEP_FOCUS, this.deepFocusMode);
+      this.prefs.put(Key.KEEP_ON, this.keepScreenOn);
+      this.prefs.put(Key.CHIME, this.chimeOn);
+      this.prefs.put(Key.MOTION, this.motionMode);
+      this.prefs.putStringSet(Key.TAGS, this.customTags);
+      this.prefs.put(Key.SCENE, this.sceneId);
+      this.prefs.put(Key.PHASE, this.phase);
+      this.prefs.put(Key.WEATHER, this.weather);
       this.prefs.put(Key.AUTO_PHASE, this.autoPhase);
       this.ambient = s.ambient;
       this.lofiId = s.lofiId;
       this.lofiGain = s.lofiGain;
+    } else {
+      this.customTags = this.mergeUnique(this.customTags, s.customTags);
+      this.prefs.putStringSet(Key.TAGS, this.customTags);
     }
     this.persistAll();
-    this.timer.configure(this.focusMinutes, this.breakMinutes);
+    this.timer.configure(this.focusMinutes, this.breakMinutes, this.roundsPerCycle, this.longBreakMinutes);
     this.applyMix();
     this.applyKeepScreenOn();
     await this.refreshStats();
     return merge
-      ? `已合并 ${bundle.sessions.length} 条专注记录`
+      ? `已合并 ${bundle.sessions.length} 条记录、${bundle.todos.length} 条待办`
       : `已恢复 ${bundle.sessions.length} 条专注记录、${bundle.todos.length} 条待办`;
+  }
+
+  private mergePresets(base: MixPreset[], extra: MixPreset[]): MixPreset[] {
+    const byId: Map<string, MixPreset> = new Map<string, MixPreset>();
+    for (let i = 0; i < base.length; i++) {
+      byId.set(base[i].id, base[i]);
+    }
+    for (let i = 0; i < extra.length; i++) {
+      if (!extra[i].builtIn) {
+        byId.set(extra[i].id, extra[i]);
+      }
+    }
+    const out: MixPreset[] = [];
+    byId.forEach((p: MixPreset): void => {
+      out.push(p);
+    });
+    return out;
   }
 
   private mergeUnique(base: string[], extra: string[]): string[] {
@@ -1554,7 +2294,6 @@ export class AppStore {
 
   private flushTimer: number = -1;
 
-  /** 混音 / 预设 / 待办的落盘节流：拖推子时每秒可能改几十次，没必要每次都写文件。 */
   private persistSoon(): void {
     if (this.flushTimer >= 0) {
       return;
@@ -1565,6 +2304,14 @@ export class AppStore {
     }, 400);
   }
 
+  flushNow(): void {
+    if (this.flushTimer >= 0) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = -1;
+    }
+    this.persistAll();
+  }
+
   private persistAll(): void {
     const p: PrefsStore = this.prefs;
     p.put(Key.AMBIENT, JSON.stringify(this.ambient));
@@ -1572,6 +2319,7 @@ export class AppStore {
     p.put(Key.LOFI_GAIN, this.lofiGain);
     p.put(Key.PRESETS, JSON.stringify(this.customPresets));
     p.put(Key.TODOS, JSON.stringify(this.todos));
+    p.put(Key.ACTIVE_TODO, this.activeTodoId);
     p.putStringSet(Key.OWNED, this.owned);
     p.putStringSet(Key.PLACED, this.placed);
     p.put(Key.STARS_SPENT, this.starsSpent);

@@ -26,7 +26,7 @@ export struct ChoiceChip {
     .padding({ left: 14, right: 14 })
     .borderRadius(18)
     .backgroundColor(this.selected ? $r('app.color.accent_strong') : $r('app.color.bg_card'))
-    .border({ width: 1, color: this.selected ? $r('app.color.accent_strong') : $r('app.color.line') })
+    .border({ width: 1, color: this.selected ? $r('app.color.accent_strong') : $r('app.color.field_border') })
     .opacity(this.chipEnabled ? 1 : 0.5)
     .accessibilityText(this.label)
     .accessibilitySelected(this.selected)

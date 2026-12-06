@@ -8,7 +8,6 @@ import { SceneStage } from '../components/SceneStage';
 @ComponentV2
 export struct ProSheet {
   @Param store: AppStore = AppStore.getInstance();
-  /** 调用方从商店同步到的价格；空串表示还没拿到，按钮只写动作不写价格 */
   @Param priceText: string = '';
 
   build() {
@@ -63,7 +62,7 @@ export struct ProSheet {
         .fontWeight(FontWeight.Bold)
         .fontColor(Color.White)
         .borderRadius(16)
-        .linearGradient({ angle: 135, colors: [['#B07E1E', 0], ['#9A6A12', 1]] })
+        .linearGradient({ angle: 135, colors: [['#8A5D0E', 0], ['#6E4808', 1]] })
         .onClick((): void => {
           this.store.sheet = SheetKind.NONE;
           this.store.openPage('pro');

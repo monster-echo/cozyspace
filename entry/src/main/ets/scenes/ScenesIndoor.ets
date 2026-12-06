@@ -18,7 +18,7 @@ export class IndoorScenes {
   // ------------------------------------------------------------------ 雨夜书房
 
   static study(ctx: CanvasRenderingContext2D, st: Stage, pal: Pal, phase: Phase, weather: Weather,
-    orn: OrnamentState): void {
+    orn: OrnamentState, animateCat: boolean = false): void {
     // 墙
     K.vgrad(ctx, st.left, st.top, st.width, 1004 - st.top, rgba(pal.wallTop, 1), rgba(pal.wallBottom, 1));
     // 木地板 + 拼缝
@@ -133,9 +133,8 @@ export class IndoorScenes {
     if (orn.frame) {
       K.frame(ctx, 972, 976, 0.72);
     }
-    if (orn.cat) {
-      K.cat(ctx, 540, 1272, 0.86, false);
-    }
+    // 雨夜书房常驻陪伴小橘猫（其余场景通过兑换 cat 摆件随行）
+    K.cat(ctx, 540, 1272, 0.86, false, !animateCat);
     if (orn.plant) {
       if (st.leftExt > 110) {
         K.plant(ctx, st.left + 96, 1312, 1.2, '#B9624C');
@@ -178,7 +177,7 @@ export class IndoorScenes {
   // ---------------------------------------------------------------- 午后咖啡馆
 
   static cafe(ctx: CanvasRenderingContext2D, st: Stage, pal: Pal, phase: Phase, weather: Weather,
-    orn: OrnamentState): void {
+    orn: OrnamentState, animateCat: boolean = false): void {
     // 墙
     K.vgrad(ctx, st.left, st.top, st.width, 960 - st.top, rgba(pal.wallTop, 1), rgba(pal.wallBottom, 1));
     K.rect(ctx, st.left, 944, st.width, 20, K.css(pal.woodDark));
@@ -325,7 +324,7 @@ export class IndoorScenes {
       K.frame(ctx, 906, 928, 0.66);
     }
     if (orn.cat) {
-      K.cat(ctx, 560, 1392, 0.86, false);
+      K.cat(ctx, 560, 1392, 0.86, false, !animateCat);
     }
     if (orn.plant) {
       if (st.leftExt > 110) {
@@ -400,7 +399,7 @@ export class IndoorScenes {
   // ------------------------------------------------------------------ 秋日列车
 
   static train(ctx: CanvasRenderingContext2D, st: Stage, pal: Pal, phase: Phase, weather: Weather,
-    orn: OrnamentState): void {
+    orn: OrnamentState, animateCat: boolean = false): void {
     // 车厢：上半米色墙板，下半木饰面
     // 车厢墙板以调色板为主、只掺一点米色，夜里才会跟着暗下来
     const wallTop: string = K.css(K.mix(pal.wallTop, '226,206,170', 0.3));
@@ -497,7 +496,7 @@ export class IndoorScenes {
       K.plant(ctx, 772, wy + wh + 30, 0.62, '#B9624C');
     }
     if (orn.cat) {
-      K.cat(ctx, 200, 1010, 0.84, false);
+      K.cat(ctx, 200, 1010, 0.84, false, !animateCat);
     }
     if (orn.lights) {
       K.stringLights(ctx, wx - 30, wy - 34, wx + ww + 30, wy - 34, 30, 10, pal.glow);

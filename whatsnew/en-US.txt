@@ -1,5 +1,7 @@
-Cozy Space 1.0.2
+Cozy Space 1.1.0
 
-· Launcher icon now matches the store listing
-· Removed the duplicate first-launch privacy dialog
-· Fixed Pro purchase and restore
+· Daily Focus Goal & 12 Badges: 30–240m daily goal ring + 12 unlockable focus milestones
+· Deep Focus Mode: gentle reminder on app switch + 2 bonus starlight for undistracted Pomodoros
+· Space Recipe Codes (CSPC1): copy & import mix tracks, Lofi station, and scene atmosphere
+· Task-Driven Pomodoro: priority, target Pomodoros, auto long breaks, and session notes
+· Monthly heatmap, Time-of-Day stats, Markdown/CSV export, desktop shortcuts, 2×4 widget & system backup

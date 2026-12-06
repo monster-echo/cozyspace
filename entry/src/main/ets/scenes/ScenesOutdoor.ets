@@ -9,7 +9,7 @@ export class OutdoorScenes {
   // ------------------------------------------------------------------ 海边小屋
 
   static seaside(ctx: CanvasRenderingContext2D, st: Stage, pal: Pal, phase: Phase, weather: Weather,
-    orn: OrnamentState): void {
+    orn: OrnamentState, animateCat: boolean = false): void {
     const horizon: number = 760;
     // 天空
     K.sky(ctx, st.left, st.top, st.width, horizon - st.top, pal, weather);
@@ -136,7 +136,7 @@ export class OutdoorScenes {
       K.frame(ctx, 812, 1036, 0.6);
     }
     if (orn.cat) {
-      K.cat(ctx, 200, 1040, 0.68, false);
+      K.cat(ctx, 200, 1040, 0.68, false, !animateCat);
     }
     IndoorScenes.grade(ctx, st, phase, 0.85);
   }
@@ -144,7 +144,7 @@ export class OutdoorScenes {
   // ------------------------------------------------------------------ 樱花阳台
 
   static sakura(ctx: CanvasRenderingContext2D, st: Stage, pal: Pal, phase: Phase, weather: Weather,
-    orn: OrnamentState): void {
+    orn: OrnamentState, animateCat: boolean = false): void {
     const horizon: number = 830;
     K.sky(ctx, st.left, st.top, st.width, horizon - st.top, pal, weather);
     if (phase === 'night' && weather === 'clear') {
@@ -244,7 +244,7 @@ export class OutdoorScenes {
       K.plant(ctx, 250, 1396, 1.2, '#B9624C');
     }
     if (orn.cat) {
-      K.cat(ctx, 812, 1296, 0.8, false);
+      K.cat(ctx, 812, 1296, 0.8, false, !animateCat);
     }
     IndoorScenes.grade(ctx, st, phase, 0.8);
   }
@@ -252,7 +252,7 @@ export class OutdoorScenes {
   // ------------------------------------------------------------------ 雪夜木屋
 
   static snow(ctx: CanvasRenderingContext2D, st: Stage, pal: Pal, phase: Phase, weather: Weather,
-    orn: OrnamentState): void {
+    orn: OrnamentState, animateCat: boolean = false): void {
     K.sky(ctx, st.left, st.top, st.width, 980 - st.top, pal, weather);
     if (phase === 'night' && weather === 'clear') {
       K.stars(ctx, st.left, st.top, st.width, 700 - st.top, 56, 31);
@@ -369,7 +369,7 @@ export class OutdoorScenes {
       K.radio(ctx, 196, 1058, 0.7);
     }
     if (orn.cat) {
-      K.cat(ctx, 546, 1014, 0.72, true);
+      K.cat(ctx, 546, 1014, 0.72, true, !animateCat);
     }
     IndoorScenes.grade(ctx, st, phase, 0.7);
   }

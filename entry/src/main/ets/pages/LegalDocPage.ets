@@ -65,7 +65,7 @@ export struct LegalDocPage {
     }
     .width('100%')
     .height('100%')
-    .padding({ top: this.store.topInsetVp })
+    .padding({ top: this.store.topInsetVp, bottom: this.store.bottomInsetVp })
     .backgroundColor($r('app.color.bg_primary'))
   }
 }

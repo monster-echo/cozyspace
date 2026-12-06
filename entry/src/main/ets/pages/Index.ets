@@ -1,5 +1,5 @@
-import { SheetHeader, ToastHost } from 'core-shell';
-import { AppStore, Page, SheetKind } from '../services/AppStore';
+import { ConfirmDialog, SheetHeader, ToastHost } from 'core-shell';
+import { AppStore, ConfirmActionKind, Page, SheetKind } from '../services/AppStore';
 import { TimerStage } from '../services/FocusTimer';
 import { Glass, Motion } from '../common/CozyUi';
 import { SceneStage } from '../components/SceneStage';
@@ -23,15 +23,13 @@ const HINT_MS: number = 9000;
  *
  * 打开即全屏插画场景，没有底部页签：顶部一条悬浮栏、中上部一枚时钟胶囊、底部一座悬浮坞。
  * 5 秒无操作，控件淡出成纯粹的画像（专注中只留极简时钟）；轻点画面任意位置唤出。
- * 二级页面走 Navigation（NavPathStack），五个半屏面板共用一个 bindSheet。
+ * 二级页面走 Navigation（NavPathStack），半屏面板共用一个 bindSheet。
  */
 @Entry
 @ComponentV2
 struct Index {
   @Local store: AppStore = AppStore.getInstance();
-  /** 首页是否可见（没被二级页盖住）；不可见时停掉场景动效 */
   @Local navBarVisible: boolean = true;
-  /** 首次进入的轻提示文案；空串表示不显示 */
   @Local hint: string = '';
   @Local legalDoc: string = 'privacy';
   @Local proRestore: boolean = false;
@@ -40,15 +38,12 @@ struct Index {
   private phaseTimer: number = -1;
 
   aboutToAppear(): void {
-    // 数据由 EntryAbility 在 loadContent 之前开始加载，这里只等它就绪
     if (this.store.ready) {
       this.onStoreReady();
     }
-    // 防 OLED 烧屏：常亮当时钟用时，每 15 分钟把数字挪 1.5vp
     this.burnTimer = setInterval((): void => {
       this.store.tickBurnShift();
     }, 15 * 60 * 1000);
-    // 跟随时间：跨过晨光 / 黄昏 / 深夜的边界时换一次光线
     this.phaseTimer = setInterval((): void => {
       if (this.store.refreshAutoPhase()) {
         this.store.applyBars(this.navBarVisible);
@@ -63,9 +58,9 @@ struct Index {
     }
   }
 
-  /** 跟随时间换了光线时，系统栏图标深浅跟着换。 */
-  @Monitor('store.phase')
-  onPhaseChanged(): void {
+  /** 场景、光线、全屏时钟或主题变化时，同步系统状态栏图标深浅。 */
+  @Monitor('store.phase', 'store.sceneId', 'store.clockOpen', 'store.themeMode')
+  onChromeChanged(): void {
     this.store.applyBars(this.navBarVisible);
   }
 
@@ -83,13 +78,11 @@ struct Index {
 
   private onStoreReady(): void {
     this.store.applyBars(this.navBarVisible);
-    // 冷启动：控件先留在画面上，直到用户第一次触摸才开始 5 秒倒计时
     this.store.controlsVisible = true;
     this.maybeRainHint();
     this.store.consumePendingAction();
   }
 
-  /** 首次进入预载了一层细雨但没出声：轻提示告诉用户怎么打开。只提示一次。 */
   private maybeRainHint(): void {
     if (this.store.consumeRainHint() && !this.store.engine.isPlaying) {
       this.clearHintTimer();
@@ -115,13 +108,11 @@ struct Index {
     this.store.togglePlayback();
   }
 
-  /** 二级页盖上来时把系统栏交还给主题；回来时再压回场景上。 */
   private onNavBar(visible: boolean): void {
     this.navBarVisible = visible;
     this.store.applyBars(visible);
   }
 
-  /** 专注中（含暂停与休息）：控件隐藏后仍保留极简时钟。 */
   private focusing(): boolean {
     return this.store.timer.stage !== TimerStage.IDLE;
   }
@@ -175,8 +166,9 @@ struct Index {
             .fillColor(Glass.INK)
             .accessibilityLevel('no')
         }
-        .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-        .borderRadius(18)
+        .constraintSize({ minHeight: 44 })
+        .padding({ left: 16, right: 16, top: 8, bottom: 8 })
+        .borderRadius(22)
         .backgroundColor(Glass.BG)
         .border({ width: 1, color: Glass.BORDER })
         .backdropBlur(12)
@@ -186,7 +178,6 @@ struct Index {
         .transition(TransitionEffect.OPACITY.animation({ duration: Motion.FADE }))
       }
 
-      // 下方留得比上方多，时钟胶囊落在画面中上部
       Blank()
         .layoutWeight(1.7)
 
@@ -210,11 +201,22 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    // 空白处轻点也唤出控件；子控件自己的点击照常处理
     .onClick((): void => this.store.wakeControls())
   }
 
-  /** 五个半屏面板的内容；外面包一层滚动，再叠一个轻提示（面板里的操作也要能提示）。 */
+  @Builder
+  sharedConfirmOverlay() {
+    ConfirmDialog({
+      show: this.store.confirmKind !== ConfirmActionKind.NONE,
+      title: this.store.confirmTitleText,
+      message: this.store.confirmMessageText,
+      confirmLabel: this.store.confirmButtonText,
+      danger: this.store.confirmDanger,
+      onCancel: (): void => this.store.cancelConfirm(),
+      onConfirm: (): void => this.store.executeConfirm()
+    })
+  }
+
   @Builder
   sheetContent() {
     Stack({ alignContent: Alignment.Top }) {
@@ -241,13 +243,14 @@ struct Index {
       .align(Alignment.Top)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+
+      this.sharedConfirmOverlay()
       ToastHost()
     }
     .width('100%')
     .height('100%')
   }
 
-  /** 各面板统一的标题（系统不设 title，标题由 SheetHeader 画）。 */
   private sheetTitle(): string {
     const sheet: string = this.store.sheet;
     if (sheet === SheetKind.SCENES) {
@@ -262,16 +265,15 @@ struct Index {
     return '专注计时';
   }
 
-  /** 面板参数随内容变化：场景面板默认铺到大半屏，其余先贴合内容、可上拉。 */
   private sheetOptions(): SheetOptions {
     const sheet: string = this.store.sheet;
     const options: SheetOptions = {
       preferType: SheetType.BOTTOM,
-      // 全系列统一：系统把手 + 面板内标题（设了系统 title 系统就不画把手）
       dragBar: true,
       showClose: false,
       backgroundColor: $r('app.color.bg_primary'),
       onWillDismiss: (action: DismissSheetAction): void => {
+        this.store.cancelConfirm();
         this.store.closeSheet();
         action.dismiss();
       }
@@ -291,7 +293,6 @@ struct Index {
     return options;
   }
 
-  /** 二级页面：统计 / 设置 / Pro / 法务，都不显示系统标题栏（各页自带顶栏）。 */
   @Builder
   pageMap(name: string) {
     if (name === Page.STATS) {
@@ -312,6 +313,13 @@ struct Index {
       }
       .hideTitleBar(true)
       .backgroundColor($r('app.color.bg_primary'))
+      .onBackPressed((): boolean => {
+        if (this.store.settingsSection !== '') {
+          this.store.settingsSection = '';
+          return true;
+        }
+        return false;
+      })
     } else if (name === Page.PRO) {
       NavDestination() {
         ProPage({ store: this.store, restoreOnOpen: this.proRestore })
@@ -340,7 +348,6 @@ struct Index {
       Stack({ alignContent: Alignment.Top }) {
         this.sceneLayer()
 
-        // 空白处轻点：唤出控件并重置 5 秒倒计时
         Column()
           .width('100%')
           .height('100%')
@@ -351,6 +358,7 @@ struct Index {
 
         CompletionCard({ store: this.store })
         if (this.store.sheet === SheetKind.NONE) {
+          this.sharedConfirmOverlay()
           ToastHost()
         }
         if (this.store.clockOpen) {

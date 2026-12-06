@@ -5,7 +5,7 @@ import { PrefsStore } from 'core-storage';
 
 const TAG: string = 'CozyCard';
 
-/** 桌面 2×2 卡片要显示的数据：全部是基础类型，卡片侧逐个接收。 */
+/** 桌面 2×2 / 2×4 卡片要显示的数据：全部是基础类型，卡片侧逐个接收。 */
 export interface CardSnapshot {
   hasToday: boolean;
   todayMinutes: number;
@@ -16,6 +16,10 @@ export interface CardSnapshot {
   phaseName: string;
   focusing: boolean;
   hint: string;
+  activeTodoTitle: string;
+  todo1: string;
+  todo2: string;
+  undoneCount: number;
 }
 
 /** 注入卡片页面的绑定数据。 */
@@ -28,11 +32,15 @@ export interface CardPayload {
   phaseName: string;
   focusing: boolean;
   hint: string;
+  activeTodoTitle: string;
+  todo1: string;
+  todo2: string;
+  undoneCount: number;
 }
 
 /**
- * 桌面 2×2 卡片的数据同步。
- * 主进程把「今日专注 + 上次场景」写成 Preferences 快照，再推给桌面上已有的卡片；
+ * 桌面 2×2 与 2×4 卡片的数据同步。
+ * 主进程把「今日专注 + 上次场景 + 待办摘录」写成 Preferences 快照，再推给桌面上已有的卡片；
  * 卡片进程只读快照，不启动音频、不碰数据库。
  */
 export class CozyCard {
@@ -43,11 +51,15 @@ export class CozyCard {
       hasToday: false,
       todayMinutes: 0,
       streakDays: 0,
-      sceneName: '',
+      sceneName: '雨夜书房',
       sceneTint: '#2B3350',
-      phaseName: '',
+      phaseName: '夜晚',
       focusing: false,
-      hint: '点按开始'
+      hint: '点按开始',
+      activeTodoTitle: '',
+      todo1: '',
+      todo2: '',
+      undoneCount: 0
     };
     return snapshot;
   }
@@ -61,7 +73,11 @@ export class CozyCard {
       sceneTint: snapshot.sceneTint,
       phaseName: snapshot.phaseName,
       focusing: snapshot.focusing,
-      hint: snapshot.hint
+      hint: snapshot.hint,
+      activeTodoTitle: snapshot.activeTodoTitle,
+      todo1: snapshot.todo1,
+      todo2: snapshot.todo2,
+      undoneCount: snapshot.undoneCount
     };
     return payload;
   }
@@ -85,7 +101,11 @@ export class CozyCard {
         sceneTint: typeof raw.sceneTint === 'string' && raw.sceneTint.startsWith('#') ? raw.sceneTint : '#2B3350',
         phaseName: typeof raw.phaseName === 'string' ? raw.phaseName : '',
         focusing: raw.focusing === true,
-        hint: typeof raw.hint === 'string' && raw.hint.length > 0 ? raw.hint : '点按开始'
+        hint: typeof raw.hint === 'string' && raw.hint.length > 0 ? raw.hint : '点按开始',
+        activeTodoTitle: typeof raw.activeTodoTitle === 'string' ? raw.activeTodoTitle : '',
+        todo1: typeof raw.todo1 === 'string' ? raw.todo1 : '',
+        todo2: typeof raw.todo2 === 'string' ? raw.todo2 : '',
+        undoneCount: typeof raw.undoneCount === 'number' ? Math.max(0, raw.undoneCount) : 0
       };
       return snapshot;
     } catch (e) {
